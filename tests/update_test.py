@@ -19,6 +19,21 @@ spec.loader.exec_module(release)
 
 
 class UpdateTests(unittest.TestCase):
+    def test_next_version_starts_at_minimum_and_ignores_other_series(self):
+        self.assertEqual(release.next_version("0.0.1", []), "0.0.1")
+        self.assertEqual(release.next_version("0.0.1", [
+            "v0.2.3", "v0.2.5", "v0.0.1-beta", "unrelated",
+        ]), "0.0.1")
+
+    def test_next_version_advances_reserved_tags_numerically_and_respects_floor(self):
+        tags = ["v0.0.9", "v0.0.2", "v0.0.10"]
+        self.assertEqual(release.next_version("0.0.1", tags), "0.0.11")
+        self.assertEqual(release.next_version("0.0.20", tags), "0.0.20")
+        with self.assertRaises(ValueError):
+            release.next_version("0.0.1", ["v0.0.4294967295"])
+        with self.assertRaises(ValueError):
+            release.next_version("0.0.01", [])
+
     @classmethod
     def setUpClass(cls):
         # All scratch data stays inside this project and is removed, including ephemeral test keys.

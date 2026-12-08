@@ -4,11 +4,22 @@
 
 Each successful push to `main` builds/tests application and factory binaries,
 then publishes a signed, non-prerelease GitHub Release tagged
-`v0.2.<github.run_number>`. This stable *version format* is used by the verifier;
+`v0.0.1` initially. Subsequent builds select the next unused patch number from
+existing Git tags in the `VERSION` file's major/minor series. The file also sets
+the minimum patch and the default local CMake/Make version. This stable
+*version format* is used by the verifier;
 these are automated development builds, not manually tested stable releases.
-Run numbers remain increasing; do not reset this version series without planning
-device migration. Release creation does not overwrite existing tags/assets.
+Version selection is serialized with main builds and fetches all tags; workflow
+run numbers, failed builds and pull requests do not consume release versions.
+Release creation does not overwrite existing tags/assets. Retain published tags
+to reserve their versions even if their release assets are later removed.
 Pull requests never receive the signing secret and cannot publish.
+
+The initial `0.1.*`/`0.2.*` test numbering was deliberately restarted at `0.0.1`.
+Existing devices on higher test versions require one USB application-only update
+to join the new series, preserving NVS/settings. Signed OTA correctly refuses
+this numerical downgrade; its checks are unchanged. Do not factory-reset a
+configured device just to change its version.
 
 The checked-in RSA-3072 public key is embedded by default. Its matching private
 key is stored only outside source control and as the encrypted GitHub Actions
@@ -21,7 +32,7 @@ firmware migration or deliberate USB reflash.
 `make binary` produces the app-only `build/sonokids.bin`.
 `make factory` uses IDF's `flash_args` and esptool to merge the bootloader,
 partition table, initial OTA metadata and app into `build/sonokids-factory.bin`.
-`make package VERSION=0.2.123` additionally creates `dist/release/` OTA candidates
+`make package VERSION=0.0.1` additionally creates `dist/release/` OTA candidates
 and `dist/site/` with ESP Web Tools 10.5.2, a matching manifest and firmware.
 Pass `PRIVATE_KEY=/secure/path/key.pem` to sign local packages.
 Installer packaging rejects unsupported offsets/flash settings, stale factory
@@ -141,7 +152,7 @@ to validate RGB coordination, power-loss behavior and the actual rollback boot.
 Provision a trusted **SPKI RSA public PEM** at build time:
 
 ```sh
-idf.py -DIDF_TARGET=esp32s3 -DPROJECT_VER=0.1.0 \
+idf.py -DIDF_TARGET=esp32s3 -DPROJECT_VER=0.0.1 \
   -DSONOKIDS_UPDATE_PUBLIC_KEY_FILE=/absolute/path/to/ota-public.pem build
 ```
 
@@ -221,8 +232,8 @@ gh secret set SONOKIDS_OTA_SIGNING_KEY --repo YOUR_OWNER/YOUR_REPO \
 
 For a future stable release from `HappyTobi/SonoKids` (or an explicitly chosen fork):
 
-If choosing a version above the automated `0.2.*` series, advance the workflow's
-version series as well; devices correctly refuse lower-version main builds.
+If choosing a different major/minor version, advance `VERSION` to that series
+as well; devices correctly refuse lower-version main builds.
 
 1. Build with the stable tag's version embedded using `-DPROJECT_VER=1.2.3`, with
    the trusted public key configured and the existing 16 MiB partition layout.
@@ -237,7 +248,7 @@ version series as well; devices correctly refuse lower-version main builds.
      --manifest build/release/sonokids.manifest \
      --signature build/release/sonokids.manifest.sig \
      --image build/release/sonokids-1.2.3.bin \
-     --current-version 0.1.0 --slot-size 0x600000
+     --current-version 0.0.1 --slot-size 0x600000
    ```
 
 3. Manually create/review a **non-draft, non-prerelease** Release tagged `v1.2.3`
@@ -258,7 +269,7 @@ only after build and test jobs succeed.
 
 ```sh
 python3 -m unittest discover -s tests -p 'update*.py' -v
-python3 tools/release.py check-partitions --image build/sonokids.bin --version 0.1.0
+python3 tools/release.py check-partitions --image build/sonokids.bin --version 0.0.1
 ```
 
 Host tests compile the **production** portable policy/streaming source with the

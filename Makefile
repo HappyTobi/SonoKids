@@ -1,6 +1,6 @@
 PYTHON ?= python3
 IDF_PY ?= idf.py
-VERSION ?= 0.1.0
+VERSION ?= $(shell cat VERSION)
 BUILD_DIR ?= build
 DIST_DIR ?= dist
 PRIVATE_KEY ?=
@@ -14,7 +14,7 @@ help:
 	  'Activate ESP-IDF 5.4.2 first (or use the devcontainer).' \
 	  'make binary                         Build $(BUILD_DIR)/sonokids.bin for app-only updates' \
 	  'make factory                        Also build $(BUILD_DIR)/sonokids-factory.bin (ERASES settings)' \
-	  'make package VERSION=0.2.123         Package release assets and browser installer in $(DIST_DIR)' \
+	  'make package VERSION=0.0.1           Package release assets and browser installer in $(DIST_DIR)' \
 	  'make package PRIVATE_KEY=/safe/key  Also sign the OTA manifest (never put private keys in Git)' \
 	  'make test                           Run host checks after building'
 

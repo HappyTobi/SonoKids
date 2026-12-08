@@ -28,6 +28,20 @@ def version(value):
     return tuple(map(int, parts))
 
 
+def next_version(minimum, tags):
+    base = version(minimum)
+    patch = base[2]
+    for tag in tags:
+        if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag):
+            continue
+        existing = version(tag[1:])
+        if existing[:2] == base[:2]:
+            patch = max(patch, existing[2] + 1)
+    result = f"{base[0]}.{base[1]}.{patch}"
+    version(result)
+    return result
+
+
 def run(*args, data=None):
     result = subprocess.run(
         ["openssl", *map(str, args)], input=data, capture_output=True, check=False
@@ -248,6 +262,10 @@ def installer(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    next_cmd = commands.add_parser("next-version", help="Select the next patch from Git tags on stdin")
+    next_cmd.add_argument("--minimum", required=True)
+    next_cmd.set_defaults(func=lambda args: print(next_version(
+        args.minimum, sys.stdin.read().splitlines())))
     keys = commands.add_parser("keygen")
     keys.add_argument("--private-key", type=pathlib.Path, required=True)
     keys.add_argument("--public-key", type=pathlib.Path, required=True)

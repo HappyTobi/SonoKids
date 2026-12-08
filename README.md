@@ -174,7 +174,7 @@ Or use the Makefile from an activated ESP-IDF environment:
 ```sh
 make binary                         # build/sonokids.bin: application only
 make factory                        # build/sonokids-factory.bin: full initial installation
-make package VERSION=0.2.123         # dist/release/ plus dist/site/ installer bundle
+make package VERSION=0.0.1           # dist/release/ plus dist/site/ installer bundle
 make test                           # build and run the host checks
 ```
 
@@ -207,7 +207,8 @@ USB access, mock Music Assistant, tests and font regeneration.
 ## Updates and current limitations
 
 Every successful **push to main** builds and tests the firmware, then publishes
-a signed GitHub Release numbered `0.2.<workflow run number>`. These are
+a signed GitHub Release starting at `0.0.1`, then increasing the patch number
+from existing tags in the `VERSION` file's major/minor series. These are
 **development main builds, not manually tested stable releases**. Pull requests
 build/test only: they cannot sign or publish. Public Pages deployment happens
 only after signing and release publication succeed.
@@ -221,6 +222,10 @@ the parent disable switch and two-slot rollback remain enforced.
 devices running firmware without the new trust key need one initial USB
 application update before OTA can work; no GitHub token is embedded in firmware.
 See [signed updates](docs/updates.md).
+
+The initial test-release numbering was reset to `0.0.1`. Devices still running
+the older `0.1.*` or `0.2.*` test firmware need one deliberate USB application
+update to join this series; OTA downgrade protection has not been weakened.
 
 - Music Assistant API contracts were checked against **2.10.15 / schema 65**.
   Provider, player and group capabilities depend on your server.

@@ -13,6 +13,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      value: ${{ steps.select.outputs.value }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: Select the next patch in the project version series
+        id: select
+        shell: bash
+        run: |
+          set -euo pipefail
+          value=$(git tag --list | python3 tools/release.py next-version --minimum "$(cat VERSION)")
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+
   host-tests:
     runs-on: ubuntu-latest
     steps:
@@ -23,20 +39,17 @@ jobs:
           node tests/installer_web.js
 
   esp32s3:
+    needs: version
     runs-on: ubuntu-latest
     container: espressif/idf:v5.4.2
     outputs:
-      version: ${{ steps.version.outputs.value }}
+      version: ${{ needs.version.outputs.value }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Select a monotonic main-build version
-        id: version
-        shell: bash
-        run: echo "value=0.2.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
       - name: Build application, factory image and browser installer
         shell: bash
         env:
-          VERSION: ${{ steps.version.outputs.value }}
+          VERSION: ${{ needs.version.outputs.value }}
         run: |
           . "$IDF_PATH/export.sh"
           test "$(git -C "$IDF_PATH" rev-parse HEAD)" = f5c3654a1c2d2a01f7f67def7a0dc48e691f63c0
@@ -47,7 +60,7 @@ jobs:
           apt-get update -qq
           apt-get install -y --no-install-recommends nodejs
           . "$IDF_PATH/export.sh"
-          make test VERSION="${{ steps.version.outputs.value }}"
+          make test VERSION="${{ needs.version.outputs.value }}"
       - name: Upload unsigned build and installer bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

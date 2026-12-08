@@ -92,7 +92,7 @@ python3 tools/test.py
 idf.py size
 ```
 
-`make binary`, `make factory` and `make package VERSION=0.2.123` provide the
+`make binary`, `make factory` and `make package VERSION=0.0.1` provide the
 same build with application-only, merged factory and browser-install artifacts.
 The factory image intentionally clears configuration; it is not an OTA image.
 Only `dist/` output is published, never local `sdkconfig`, NVS backups or keys.
