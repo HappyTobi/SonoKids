@@ -4,6 +4,7 @@ VERSION ?= 0.1.0
 BUILD_DIR ?= build
 DIST_DIR ?= dist
 PRIVATE_KEY ?=
+COMMIT ?= $(shell git rev-parse HEAD)
 
 .PHONY: all help build binary factory package test
 all: binary
@@ -29,7 +30,7 @@ package: factory
 	$(PYTHON) tools/release.py package --image "$(BUILD_DIR)/sonokids.bin" --version "$(VERSION)" \
 	  --output "$(DIST_DIR)/release" $(if $(PRIVATE_KEY),--private-key "$(PRIVATE_KEY)")
 	$(PYTHON) tools/release.py installer --build-dir "$(BUILD_DIR)" --version "$(VERSION)" \
-	  --output "$(DIST_DIR)/site" --commit "$$(git rev-parse HEAD)"
+	  --output "$(DIST_DIR)/site" --commit "$(COMMIT)"
 
 test: build
 	$(PYTHON) tools/test.py

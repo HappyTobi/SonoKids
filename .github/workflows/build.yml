@@ -40,7 +40,7 @@ jobs:
         run: |
           . "$IDF_PATH/export.sh"
           test "$(git -C "$IDF_PATH" rev-parse HEAD)" = f5c3654a1c2d2a01f7f67def7a0dc48e691f63c0
-          make package VERSION="$VERSION"
+          make package VERSION="$VERSION" COMMIT="$GITHUB_SHA"
       - name: Host control, configuration and real LVGL checks
         shell: bash
         run: |
