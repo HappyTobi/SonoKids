@@ -16,6 +16,21 @@
     <p>A little music shelf. A big world of favourites.</p></header>
   <h1>Install Sonokids</h1>
   <p>A kids' touchscreen remote for Music Assistant, with a parent webpage hosted on the display.</p>
+  <section>
+    <h2>What is Sonokids?</h2>
+    <p>The idea is simple: let children choose their favourite music and stories
+      independently, without a phone, account menus or an overwhelming music library.
+      Their screen shows only the covers you have chosen. A tap starts a favourite;
+      play/pause and volume controls keep everyday listening simple.</p>
+    <p>Parents build the music shelf from tracks, albums and playlists using a
+      webpage hosted directly on the display. From there, you choose one speaker
+      or group, give favourites child-friendly names, and set the child's volume
+      range, screen brightness and orientation.</p>
+    <p>Sonokids is a remote control, not a speaker. Your existing Music Assistant
+      server manages music services and streams the audio to the selected output.
+      The ESP32 handles the touchscreen and settings page; no extra Sonokids
+      server or local audio hardware is needed.</p>
+  </section>
   <div class="previews">
     <figure><img src="images/display-shelf.png" alt="Sonokids cover shelf"><figcaption>Child music shelf</figcaption></figure>
     <figure><img src="images/display-player.png" alt="Sonokids player and volume controls"><figcaption>Simple player controls</figcaption></figure>
@@ -42,11 +57,21 @@
       <span slot="not-allowed">Open this page over HTTPS to access Web Serial.</span>
     </esp-web-install-button>
     <noscript>JavaScript is required for browser flashing. Use the command-line instructions instead.</noscript>
-    <p id="downloads" hidden>
-      <a href="firmware/sonokids-factory.bin" download>Factory binary (erases settings)</a> ·
-      <a href="firmware/sonokids.bin" download>Application binary (OTA/app-only)</a> ·
+    <div id="downloads" hidden>
+      <h3>Which binary do I need?</h3>
+      <p><a href="firmware/sonokids-factory.bin" download>Factory binary</a>:
+        the complete first-install image, including the bootloader, partition
+        table and application. Use it for a new device or a deliberate factory
+        reset. <strong>It erases existing firmware and all settings.</strong>
+        This is the image used by the browser installer, not by OTA updates.</p>
+      <p><a href="firmware/sonokids.bin" download>Application binary</a>:
+        only the Sonokids firmware, for an existing compatible installation.
+        Used for application-only USB updates and, with its signed release
+        manifest, by the built-in OTA updater. These update paths preserve
+        Wi-Fi settings and favourites. It is not a complete first-install image;
+        do not flash it at address 0.</p>
       <a href="firmware/build.json">Version and SHA-256</a>
-    </p>
+    </div>
     <p class="hint">Every successful main-branch build is development firmware, not a manually tested stable release.
       Flashing starts only after you select a serial port and confirm in the installer dialog.</p>
   </section>
