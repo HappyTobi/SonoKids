@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import importlib.util
 import io
+import json
 import pathlib
 import shutil
 import struct
@@ -124,6 +125,15 @@ class UpdateTests(unittest.TestCase):
                 self.assertNotEqual(self.policy(data), 0)
         self.assertEqual(self.policy(current="1.1.99"), 0)
 
+    def test_current_signed_manifest_can_be_reported_without_permitting_downgrade(self):
+        path = self.work / "current-manifest"
+        path.write_bytes(self.manifest)
+        for current, expected in (("1.2.3", 0), ("1.2.4", 1)):
+            result = subprocess.run(
+                [self.host, path, current, str(0x600000), "--allow-current"],
+                capture_output=True)
+            self.assertEqual(result.returncode, expected)
+
     def test_slot_bounds_and_zero_size(self):
         self.assertEqual(self.policy(slot=512), 0)
         self.assertNotEqual(self.policy(slot=511), 0)
@@ -208,6 +218,59 @@ class UpdateTests(unittest.TestCase):
                 image=self.image, version="1.2.3", partition_table=ROOT / "partitions.csv",
                 output=output, private_key=None))
         self.assertFalse((output / (release.MANIFEST + ".sig")).exists())
+
+    def installer_fixture(self):
+        build = self.work / "installer-build"
+        build.mkdir(exist_ok=True)
+        files = {
+            "0x0": "bootloader/bootloader.bin",
+            "0x8000": "partition_table/partition-table.bin",
+            "0x39000": "ota_data_initial.bin",
+            "0x40000": "sonokids.bin",
+        }
+        factory = bytearray(b"\xff" * (0x40000 + self.image.stat().st_size))
+        for offset, name in files.items():
+            path = build / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = self.image.read_bytes() if name == "sonokids.bin" else b"synthetic-part"
+            path.write_bytes(data)
+            factory[int(offset, 16):int(offset, 16) + len(data)] = data
+        (build / "sonokids-factory.bin").write_bytes(factory)
+        (build / "flasher_args.json").write_text(json.dumps({
+            "flash_files": files,
+            "flash_settings": {"flash_mode": "dio", "flash_size": "16MB", "flash_freq": "80m"},
+        }))
+        return argparse.Namespace(build_dir=build, output=self.work / "site",
+                                  version="1.2.3", commit="a" * 40)
+
+    def test_browser_manifest_uses_factory_not_ota_and_matches_exact_app(self):
+        args = self.installer_fixture()
+        with contextlib.redirect_stdout(io.StringIO()):
+            release.installer(args)
+        manifest = json.loads((args.output / "firmware/manifest.json").read_text())
+        self.assertEqual(manifest["version"], "1.2.3")
+        self.assertEqual(manifest["builds"], [{
+            "chipFamily": "ESP32-S3", "parts": [{"path": "sonokids-factory.bin", "offset": 0}]}])
+        self.assertFalse(manifest["new_install_prompt_erase"])
+        self.assertEqual(manifest["new_install_improv_wait_time"], 0)
+        self.assertEqual((args.output / "firmware/sonokids.bin").read_bytes(), self.image.read_bytes())
+        self.assertTrue((args.output / "images/logo.svg").is_file())
+
+    def test_installer_rejects_private_nvs_stale_factory_and_wrong_layout(self):
+        for kind in ("nvs", "app", "layout", "commit"):
+            args = self.installer_fixture()
+            factory = args.build_dir / "sonokids-factory.bin"
+            if kind in ("nvs", "app"):
+                image = bytearray(factory.read_bytes())
+                image[0x9000 if kind == "nvs" else 0x40000] = 0
+                factory.write_bytes(image)
+            elif kind == "layout":
+                mapping = args.build_dir / "flasher_args.json"
+                mapping.write_text(mapping.read_text().replace("0x40000", "0x10000"))
+            else:
+                args.commit = "not-a-full-commit"
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                release.installer(args)
 
 
 if __name__ == "__main__":

@@ -1,68 +1,126 @@
-name: Firmware and OTA checks
+name: Firmware, releases and installer
 on:
   push:
-    branches: ["**"]
-    tags: ["v*"]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   host-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Shared OTA policy and signature tests
-        run: python3 -m unittest discover -s tests -p 'update*.py' -v
+      - name: OTA signature and installer packaging checks
+        run: |
+          python3 -m unittest discover -s tests -p 'update*.py' -v
+          node tests/installer_web.js
 
   esp32s3:
     runs-on: ubuntu-latest
     container: espressif/idf:v5.4.2
+    outputs:
+      version: ${{ steps.version.outputs.value }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Select a stable embedded build version
+      - name: Select a monotonic main-build version
+        id: version
         shell: bash
-        run: |
-          version=0.1.0
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            version="${GITHUB_REF_NAME#v}"
-            python3 -c 'import re,sys; assert re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", sys.argv[1]), "stable vMAJOR.MINOR.PATCH tag required"' "$version"
-          fi
-          echo "FIRMWARE_VERSION=$version" >> "$GITHUB_ENV"
-      - name: Build with pinned ESP-IDF and verify both OTA slot bounds
+        run: echo "value=0.2.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+      - name: Build application, factory image and browser installer
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
         run: |
           . "$IDF_PATH/export.sh"
-          idf.py --version | grep 'v5.4.2'
           test "$(git -C "$IDF_PATH" rev-parse HEAD)" = f5c3654a1c2d2a01f7f67def7a0dc48e691f63c0
-          idf.py -DIDF_TARGET=esp32s3 -DPROJECT_VER="$FIRMWARE_VERSION" build
-          python3 tools/release.py check-partitions --image build/sonokids.bin --version "$FIRMWARE_VERSION"
-      - name: Host control, configuration and artwork checks
+          make package VERSION="$VERSION"
+      - name: Host control, configuration and real LVGL checks
         shell: bash
         run: |
           apt-get update -qq
           apt-get install -y --no-install-recommends nodejs
           . "$IDF_PATH/export.sh"
-          python tools/test.py
-      - name: Package stable-tag candidate (NO signature or release publication)
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        run: |
-          python3 tools/release.py package --image build/sonokids.bin \
-            --version "$FIRMWARE_VERSION" --output build/release
-      - name: Upload firmware build artifacts
+          make test VERSION="${{ steps.version.outputs.value }}"
+      - name: Upload unsigned build and installer bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: esp32s3-${{ github.sha }}
-          path: |
-            build/sonokids.bin
-            build/sonokids.elf
-            build/bootloader/bootloader.bin
-            build/partition_table/partition-table.bin
-            build/ota_data_initial.bin
-            build/flash_args
-            build/flasher_args.json
-            build/release/
+          name: firmware-${{ github.sha }}
+          path: dist/
           if-no-files-found: error
+      - name: Upload matching debug ELF
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: debug-${{ github.sha }}
+          path: build/sonokids.elf
+          if-no-files-found: error
+
+  release:
+    needs: [host-tests, esp32s3]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: firmware-${{ github.sha }}
+          path: dist
+      - name: Sign and verify OTA assets
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.SONOKIDS_OTA_SIGNING_KEY }}
+          VERSION: ${{ needs.esp32s3.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEY" || { echo "::error::Configure SONOKIDS_OTA_SIGNING_KEY; refusing unsigned publication."; exit 1; }
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/sonokids-signing.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          python3 tools/release.py package --image dist/site/firmware/sonokids.bin \
+            --version "$VERSION" --output dist/release --private-key "$key"
+          python3 tools/release.py verify --public-key components/update/trusted_public_key.pem \
+            --manifest dist/release/sonokids.manifest --signature dist/release/sonokids.manifest.sig \
+            --image "dist/release/sonokids-$VERSION.bin" --current-version 0.0.0 --slot-size 0x600000
+          cp dist/site/firmware/sonokids-factory.bin dist/release/sonokids-factory.bin
+          cp dist/site/firmware/build.json dist/release/build.json
+          (cd dist/release && sha256sum *.bin sonokids.manifest sonokids.manifest.sig build.json > SHA256SUMS)
+      - name: Publish an immutable main-build release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.esp32s3.outputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/release/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --latest --title "Main build $VERSION" \
+            --notes "Automated development firmware from main commit $GITHUB_SHA. Not a manually tested stable release. Factory flashing erases all settings. OTA assets are signature-verified."
+
+  pages:
+    needs: [esp32s3, release]
+    if: github.ref == 'refs/heads/main' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: firmware-${{ github.sha }}
+          path: dist
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: dist/site
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

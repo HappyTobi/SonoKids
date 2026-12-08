@@ -10,6 +10,9 @@ namespace sonokids::update_policy {
 
 constexpr const char* board_id = "esp32-4848s040c";
 constexpr size_t manifest_limit = 512;
+constexpr const char* default_release_repo = "HappyTobi/SonoKids";
+
+std::string release_repo(const Config& config);
 
 struct Manifest {
     std::string version;
@@ -27,7 +30,8 @@ bool image_identity(const char* version, size_t version_capacity,
                     const std::string& expected_version);
 // Call only after verifying the signature over the exact, unmodified manifest bytes.
 bool parse_manifest(const std::string& bytes, const std::string& current_version,
-                    size_t slot_size, Manifest& manifest, std::string& error);
+                    size_t slot_size, Manifest& manifest, std::string& error,
+                    bool allow_current = false);
 
 struct Stream {
     std::function<int(uint8_t*, size_t)> read;

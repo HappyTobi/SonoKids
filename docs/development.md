@@ -92,6 +92,12 @@ python3 tools/test.py
 idf.py size
 ```
 
+`make binary`, `make factory` and `make package VERSION=0.2.123` provide the
+same build with application-only, merged factory and browser-install artifacts.
+The factory image intentionally clears configuration; it is not an OTA image.
+Only `dist/` output is published, never local `sdkconfig`, NVS backups or keys.
+See [release setup](updates.md#main-build-publishing-and-browser-installer).
+
 Tests use synthetic data and temporary signing material only. The firmware
 uses the native MA WebSocket protocol; no Python MA client runs in production.
 Build first to restore the pinned LVGL component. The host checks include real
@@ -108,6 +114,11 @@ With Chrome or Chromium installed, run `python3 tests/parent_layout.py` for
 real-browser alignment and overflow checks at 320, 390, 640, 1024 and 1440 pixels.
 Set `CHROME_BIN` if the executable is not in its usual location. These checks use
 local synthetic fixtures and never send commands to a device or speaker.
+
+Run `python3 tools/screenshots.py` after activating IDF to regenerate README
+images. It uses the real LVGL test renderer and parent frontend with synthetic
+fixtures, plus installed Chrome/Chromium. It never accesses the live device,
+Music Assistant or household artwork. The record-bear SVG is the selected logo.
 
 The checked-in `components/ui/fonts/sonokids_text_*.c` files are generated from
 Montserrat Medium 7.200 in the pinned LVGL component, under the included SIL OFL

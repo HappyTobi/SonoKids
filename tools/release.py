@@ -5,8 +5,10 @@ import argparse
 import csv
 import hashlib
 import io
+import json
 import pathlib
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -189,6 +191,59 @@ def keygen(args):
         raise
     print("Created RSA-3072 signing key. Keep the private file offline and outside the repository.")
 
+def installer(args):
+    version(args.version)
+    if not re.fullmatch(r"[0-9a-f]{40,64}", args.commit):
+        raise ValueError("installer commit must be a full Git commit hash")
+    build = args.build_dir.resolve()
+    flash = json.loads((build / "flasher_args.json").read_text())
+    expected = {
+        "0x0": "bootloader/bootloader.bin",
+        "0x8000": "partition_table/partition-table.bin",
+        "0x39000": "ota_data_initial.bin",
+        "0x40000": "sonokids.bin",
+    }
+    if flash.get("flash_files") != expected or flash.get("flash_settings") != {
+        "flash_mode": "dio", "flash_size": "16MB", "flash_freq": "80m",
+    }:
+        raise ValueError("installer requires the supported ESP32-S3 16MB flash layout")
+    image = (build / "sonokids.bin").read_bytes()
+    check_image(image, args.version, partition_size(ROOT / "partitions.csv"))
+    factory = (build / "sonokids-factory.bin").read_bytes()
+    if len(factory) != 0x40000 + len(image) or factory[0x40000:] != image:
+        raise ValueError("factory image does not contain this application at the required offset")
+    if factory[0x9000:0x39000] != b"\xff" * 0x30000:
+        raise ValueError("factory image contains NVS data; refusing to publish possible credentials")
+    for offset, name in expected.items():
+        part = (build / name).read_bytes()
+        start = int(offset, 16)
+        if not part or factory[start:start + len(part)] != part:
+            raise ValueError("factory image does not match flash part: " + name)
+    output = args.output.resolve()
+    if output == ROOT or output in ROOT.parents or output == ROOT / "site":
+        raise ValueError("installer output must not overwrite source")
+    shutil.copytree(ROOT / "site", output, dirs_exist_ok=True)
+    firmware = output / "firmware"
+    firmware.mkdir(exist_ok=True)
+    for name in ("sonokids-factory.bin", "sonokids.bin"):
+        shutil.copyfile(build / name, firmware / name)
+    manifest = {
+        "name": "Sonokids",
+        "version": args.version,
+        "new_install_prompt_erase": False,
+        "new_install_improv_wait_time": 0,
+        "builds": [{"chipFamily": "ESP32-S3",
+                    "parts": [{"path": "sonokids-factory.bin", "offset": 0}]}],
+    }
+    (firmware / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    metadata = {
+        "version": args.version, "commit": args.commit,
+        "sha256": hashlib.sha256(factory).hexdigest(), "size": len(factory),
+    }
+    (firmware / "build.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    shutil.copytree(ROOT / "docs/images", output / "images", dirs_exist_ok=True)
+    print(f"Browser installer: {output} (factory installation ERASES existing settings)")
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -210,6 +265,12 @@ def main(argv=None):
     check.add_argument("--version", required=True)
     check.set_defaults(func=lambda args: check_image(
         args.image.read_bytes(), args.version, partition_size(args.partition_table)))
+    web = commands.add_parser("installer")
+    web.add_argument("--build-dir", type=pathlib.Path, required=True)
+    web.add_argument("--output", type=pathlib.Path, required=True)
+    web.add_argument("--version", required=True)
+    web.add_argument("--commit", required=True)
+    web.set_defaults(func=installer)
     verify_cmd = commands.add_parser("verify")
     verify_cmd.add_argument("--public-key", type=pathlib.Path, required=True)
     verify_cmd.add_argument("--manifest", type=pathlib.Path, required=True)

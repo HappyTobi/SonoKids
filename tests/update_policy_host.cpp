@@ -70,6 +70,10 @@ static void identity_tests() {
 }
 
 int main(int argc, char** argv) {
+    Config default_config;
+    assert(release_repo(default_config) == "HappyTobi/SonoKids");
+    default_config.release_repo = "example/fork";
+    assert(release_repo(default_config) == "example/fork");
     if (argc == 2 && std::string(argv[1]) == "--identity-tests") {
         identity_tests();
         return 0;
@@ -82,12 +86,12 @@ int main(int argc, char** argv) {
         return allowed_https_url(argv[2]) ? 0 : 1;
     if (argc == 3 && std::string(argv[1]) == "--repo")
         return valid_repo(argv[2]) ? 0 : 1;
-    if (argc != 4) return 2;
+    if (argc != 4 && argc != 5) return 2;
     std::ifstream file(argv[1], std::ios::binary);
     std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     Manifest manifest;
     std::string error;
-    if (!parse_manifest(bytes, argv[2], std::stoull(argv[3]), manifest, error)) {
+    if (!parse_manifest(bytes, argv[2], std::stoull(argv[3]), manifest, error, argc == 5)) {
         std::cerr << error;
         return 1;
     }

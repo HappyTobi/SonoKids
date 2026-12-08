@@ -7,6 +7,9 @@ if(NOT CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE OR NOT CONFIG_MBEDTLS_CERTIFICATE_B
 endif()
 
 # Trust is build-time only. Do not fetch a key from the release being verified.
+if(NOT DEFINED SONOKIDS_UPDATE_PUBLIC_KEY_FILE)
+    set(SONOKIDS_UPDATE_PUBLIC_KEY_FILE "${CMAKE_CURRENT_SOURCE_DIR}/trusted_public_key.pem")
+endif()
 if(SONOKIDS_UPDATE_PUBLIC_KEY_FILE)
     if(NOT EXISTS "${SONOKIDS_UPDATE_PUBLIC_KEY_FILE}")
         message(FATAL_ERROR "SONOKIDS_UPDATE_PUBLIC_KEY_FILE does not exist")

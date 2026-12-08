@@ -154,10 +154,11 @@ Update::Update(Callbacks callbacks) : callbacks_(std::move(callbacks)) {}
 void Update::configure(const Config& config) {
     std::lock_guard<std::mutex> lock(mutex_);
     config_ = config;
+    config_.release_repo = update_policy::release_repo(config);
     ++generation_;
     if (!config.auto_update) status_ = "disabled: automatic updates off";
     else if (!ota_trusted_public_key[0]) status_ = "disabled: trusted public key not configured";
-    else if (!valid_repo(config.release_repo)) status_ = "disabled: explicit owner/repository required";
+    else if (!valid_repo(config_.release_repo)) status_ = "disabled: valid owner/repository required";
     else status_ = "waiting for connected known-idle player";
     if (task_) xTaskNotifyGive(static_cast<TaskHandle_t>(task_));
 }
@@ -215,7 +216,7 @@ void Update::check(const Config& config, unsigned generation) {
     if (!stable_version(esp_app_get_description()->version)) {
         set_status("disabled: running firmware needs a stable x.y.z version"); return;
     }
-    set_status("checking latest stable release");
+    set_status("checking latest verified main build");
     if (!fetch_small("https://api.github.com/repos/" + config.release_repo + "/releases/latest",
                      65536, metadata, error)) { fail(); return; }
     const char* parse_end = nullptr;
@@ -246,10 +247,14 @@ void Update::check(const Config& config, unsigned generation) {
         error = "no inactive OTA application slot"; fail(); return;
     }
     Manifest manifest;
-    if (!parse_manifest(manifest_bytes, esp_app_get_description()->version, partition->size, manifest, error)) {
+    if (!parse_manifest(manifest_bytes, esp_app_get_description()->version, partition->size, manifest, error, true)) {
         fail(); return;
     }
     if (tag != "v" + manifest.version) { error = "release tag differs from signed version"; fail(); return; }
+    if (manifest.version == esp_app_get_description()->version) {
+        set_status("up to date: verified " + manifest.version);
+        return;
+    }
     std::string image_url = asset_url(release.get(), config.release_repo, tag, manifest.asset);
     if (image_url.empty()) { error = "signed image asset missing"; fail(); return; }
     if (!ready()) { set_status("deferred: player not known idle or configuration changed"); return; }

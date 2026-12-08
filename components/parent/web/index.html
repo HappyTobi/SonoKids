@@ -83,9 +83,10 @@
           </select></label>
           <p class="hint">Rotates the screen and touch controls together. Takes effect after saving, without restarting.</p>
         </fieldset>
-        <fieldset><legend>Stable firmware updates</legend>
-          <label class="check"><input id="autoUpdate" type="checkbox"> Automatically install verified stable releases when idle</label>
-          <label>Release repository (owner/repository) <input id="releaseRepo" maxlength="200" placeholder="owner/sonokids"></label>
+        <fieldset><legend>Firmware updates</legend>
+          <label class="check"><input id="autoUpdate" type="checkbox"> Automatically install verified main builds when idle</label>
+          <label>Release repository (owner/repository) <input id="releaseRepo" maxlength="200" placeholder="HappyTobi/SonoKids"></label>
+          <p class="hint">Leave blank for HappyTobi/SonoKids. Checks the latest signed main build every six hours when idle. Main builds are development firmware. The repository must be public; private release downloads cannot be used by the device.</p>
         </fieldset>
         <div class="controls"><button>Save settings</button><button type="button" id="testConnection" class="secondary">Test saved connection</button></div>
         <p class="hint">Saving Wi-Fi can disconnect this page. Rejoin your home network and use the address shown on Sonokids. Existing secrets are never downloaded; unchecked replacement fields preserve them.</p>

@@ -28,6 +28,10 @@ bool version_parts(const std::string& text, std::array<uint32_t, 3>& result) {
 }
 }
 
+std::string release_repo(const Config& config) {
+    return config.release_repo.empty() ? default_release_repo : config.release_repo;
+}
+
 bool valid_repo(const std::string& repo) {
     size_t slash = repo.find('/');
     if (slash == 0 || slash == std::string::npos || slash + 1 == repo.size() ||
@@ -71,7 +75,7 @@ bool image_identity(const char* version, size_t version_capacity,
 }
 
 bool parse_manifest(const std::string& bytes, const std::string& current_version,
-                    size_t slot_size, Manifest& manifest, std::string& error) {
+                    size_t slot_size, Manifest& manifest, std::string& error, bool allow_current) {
     auto fail = [&](const char* reason) { error = reason; return false; };
     if (bytes.size() > manifest_limit || bytes.empty() || bytes.back() != '\n')
         return fail("invalid manifest length");
@@ -95,7 +99,8 @@ bool parse_manifest(const std::string& bytes, const std::string& current_version
     uint32_t size = 0;
     std::array<uint32_t, 3> old_version{}, new_version{};
     if (!version_parts(current_version, old_version) || !version_parts(parsed.version, new_version) ||
-        new_version <= old_version) return fail("version is not a newer stable release");
+        new_version < old_version || (!allow_current && new_version == old_version))
+        return fail("version is not a newer stable release");
     if (!number(lines[3].substr(5), size) || !size || size > slot_size)
         return fail("image exceeds OTA slot or has invalid size");
     parsed.size = size;

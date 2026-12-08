@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="90" viewBox="-12 -8 264 72" role="img" aria-labelledby="title">
+  <title id="title">Sonokids little record bear</title>
+  <rect x="-12" y="-8" width="264" height="72" rx="14" fill="#141914"/>
+  <circle cx="13" cy="12" r="8" fill="#202020" stroke="#f4f3ef" stroke-width="1.8"/>
+  <circle cx="43" cy="12" r="8" fill="#202020" stroke="#f4f3ef" stroke-width="1.8"/>
+  <circle cx="13" cy="12" r="3" fill="#ff713c"/>
+  <circle cx="43" cy="12" r="3" fill="#ff713c"/>
+  <circle cx="28" cy="31" r="20" fill="#202020" stroke="#f4f3ef" stroke-width="1.7"/>
+  <circle cx="28" cy="31" r="15.2" fill="none" stroke="#777" stroke-width=".8"/>
+  <circle cx="28" cy="31" r="11.6" fill="none" stroke="#555" stroke-width=".8"/>
+  <circle cx="28" cy="31" r="7" fill="#ff713c"/>
+  <circle cx="28" cy="31" r="1.6" fill="#202020"/>
+  <circle cx="21" cy="26" r="1.7" fill="#f4f3ef"/>
+  <circle cx="35" cy="26" r="1.7" fill="#f4f3ef"/>
+  <text x="65" y="36" fill="#f4f3ef" font-family="Arial,sans-serif" font-size="26" font-weight="700" letter-spacing="-.7">Sonokids</text>
+</svg>

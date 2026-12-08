@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Install Sonokids on the ESP32-4848S040C from your browser.">
+  <title>Install Sonokids</title>
+  <link rel="icon" href="images/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+<main>
+  <header><img src="images/logo.svg" width="300" height="70" alt="Sonokids record-bear logo">
+    <p>A little music shelf. A big world of favourites.</p></header>
+  <h1>Install Sonokids</h1>
+  <p>A kids' touchscreen remote for Music Assistant, with a parent webpage hosted on the display.</p>
+  <div class="previews">
+    <figure><img src="images/display-shelf.png" alt="Sonokids cover shelf"><figcaption>Child music shelf</figcaption></figure>
+    <figure><img src="images/display-player.png" alt="Sonokids player and volume controls"><figcaption>Simple player controls</figcaption></figure>
+  </div>
+  <section>
+    <h2>Before connecting</h2>
+    <ol>
+      <li>Use the supported <strong>ESP32-4848S040C / Guition ESP32-S3-4848S040</strong>
+        with 16 MB flash, 8 MB PSRAM, ST7701S and GT911. Chip detection alone does not verify the display board.</li>
+      <li>Use a desktop Chrome or Edge browser that supports Web Serial, a USB data cable
+        and stable power. Close other serial monitors before connecting.</li>
+      <li><strong>Back up the complete vendor flash first.</strong> This factory installer
+        erases the entire device, including Wi-Fi, Music Assistant credentials and favourites.
+        For an existing installation, prefer the built-in signed OTA updater.</li>
+    </ol>
+    <p><a href="https://github.com/HappyTobi/SonoKids/blob/main/docs/hardware.md">Backup and hardware instructions</a></p>
+    <p id="buildStatus" role="status">Loading the latest published build…</p>
+    <p id="browserStatus" role="status"></p>
+    <label class="ack"><input type="checkbox" id="acknowledge">
+      I have the correct board, backed up its firmware and accept that all device settings will be erased.</label>
+    <esp-web-install-button id="installer" manifest="firmware/manifest.json" hidden>
+      <button slot="activate">Connect and install / factory reset</button>
+      <span slot="unsupported">This browser does not support Web Serial. Use desktop Chrome or Edge.</span>
+      <span slot="not-allowed">Open this page over HTTPS to access Web Serial.</span>
+    </esp-web-install-button>
+    <noscript>JavaScript is required for browser flashing. Use the command-line instructions instead.</noscript>
+    <p id="downloads" hidden>
+      <a href="firmware/sonokids-factory.bin" download>Factory binary (erases settings)</a> ·
+      <a href="firmware/sonokids.bin" download>Application binary (OTA/app-only)</a> ·
+      <a href="firmware/build.json">Version and SHA-256</a>
+    </p>
+    <p class="hint">Every successful main-branch build is development firmware, not a manually tested stable release.
+      Flashing starts only after you select a serial port and confirm in the installer dialog.</p>
+  </section>
+  <section>
+    <h2>After installation</h2>
+    <p>Join <strong>Sonokids-...</strong> Wi-Fi with password <strong>0000000000</strong>
+      and open <strong>http://192.168.4.1</strong>. Configure home Wi-Fi, your direct Music
+      Assistant API and token, one output, and a few favourites. Wi-Fi setup happens
+      on the device's webpage, not in this serial installer.</p>
+    <p>The parent website intentionally has no login and uses HTTP. Use a trusted private network only.</p>
+  </section>
+  <footer><a href="https://github.com/HappyTobi/SonoKids">Source and documentation</a> · Apache 2.0</footer>
+</main>
+</body>
+</html>

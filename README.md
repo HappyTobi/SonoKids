@@ -1,3 +1,5 @@
+![Sonokids record-bear logo](docs/images/logo.svg)
+
 # Sonokids
 
 **A touchscreen music player for kids, powered by Music Assistant.**
@@ -16,6 +18,21 @@ Sonokids server, Home Assistant automation or direct Spotify integration is need
 > Use a trusted private network only; never expose it to the internet.
 
 ## What it can do
+
+| Child music shelf | Player and volume |
+|---|---|
+| ![Touchscreen music shelf](docs/images/display-shelf.png) | ![Player with play/pause and volume controls](docs/images/display-player.png) |
+
+These are screenshots of the production LVGL renderer with synthetic test
+covers, not photographs of the physical LCD.
+
+<details>
+<summary>Parent webpage</summary>
+
+![Parent configuration and music shelf](docs/images/parents.png)
+
+The actual parent frontend, shown with synthetic settings and no household data.
+</details>
 
 ### For children
 
@@ -102,6 +119,23 @@ the included driver handles this. Native USB-JTAG pins overlap touch/display
 signals, so a USB serial connection does not imply usable JTAG.
 See [hardware, pinout and recovery](docs/hardware.md).
 
+## Browser installation
+
+The prepared installer address is
+**https://happytobi.github.io/SonoKids/**. It becomes available after this
+repository is public and GitHub Pages is enabled with **GitHub Actions** as its
+source. While the repository is private, CI still builds private releases and
+installer artifacts but deliberately skips public Pages deployment.
+
+Use desktop Chrome or Edge with Web Serial, a USB data cable and the supported
+board. The page shows the exact main-build version and commit. It never opens
+a serial port or starts flashing without your confirmation.
+
+**The browser installer is a factory installation: it erases the entire flash,
+including saved settings. Back up the vendor firmware first.** Existing
+Sonokids devices should normally use the settings-preserving signed OTA updater.
+See [installer and release setup](docs/updates.md#main-build-publishing-and-browser-installer).
+
 ## Build and first setup
 
 The firmware uses **C++17, ESP-IDF 5.4.2 and LVGL 9.2.2**. The parent website
@@ -122,6 +156,19 @@ idf.py set-target esp32s3
 idf.py build
 python3 tools/test.py
 ```
+
+Or use the Makefile from an activated ESP-IDF environment:
+
+```sh
+make binary                         # build/sonokids.bin: application only
+make factory                        # build/sonokids-factory.bin: full initial installation
+make package VERSION=0.2.123         # dist/release/ plus dist/site/ installer bundle
+make test                           # build and run the host checks
+```
+
+`make package` produces unsigned OTA candidates locally unless `PRIVATE_KEY`
+points to your signing key outside the repository. CI signs with its encrypted
+repository secret. Never flash the factory image over an OTA application slot.
 
 1. **Back up the complete vendor flash before the first installation.**
    Follow the [initial-flash instructions](docs/hardware.md#preserve-the-vendor-firmware);
@@ -147,12 +194,21 @@ USB access, mock Music Assistant, tests and font regeneration.
 
 ## Updates and current limitations
 
-Signed stable GitHub Release updates and two-slot rollback are implemented.
-**Automatic installation is not configured in the default build:** a trusted
-signing public key must be provisioned at build time and the release repository
-configured on the device. Publishing this source repository alone does not
-enable OTA. CI builds firmware and unsigned candidates; it does not sign,
-publish releases or deploy devices. See [signed updates](docs/updates.md).
+Every successful **push to main** builds and tests the firmware, then publishes
+a signed GitHub Release numbered `0.2.<workflow run number>`. These are
+**development main builds, not manually tested stable releases**. Pull requests
+build/test only: they cannot sign or publish. Public Pages deployment happens
+only after signing and release publication succeed.
+
+New builds embed the trusted public signing key and default to
+`HappyTobi/SonoKids` when the parent repository field is blank. With automatic
+updates enabled, the device checks the latest release every six hours when
+the selected output is known idle. Signature, board, version and image checks,
+the parent disable switch and two-slot rollback remain enforced.
+**Private releases cannot be fetched anonymously by the device.** Existing
+devices running firmware without the new trust key need one initial USB
+application update before OTA can work; no GitHub token is embedded in firmware.
+See [signed updates](docs/updates.md).
 
 - Music Assistant API contracts were checked against **2.10.15 / schema 65**.
   Provider, player and group capabilities depend on your server.
@@ -180,6 +236,7 @@ data and do not control household speakers.
 | `tests/` | Host tests, real LVGL rendering and synthetic protocol fixtures |
 | `tools/` | Flash backup, tests, mock server, font generation and release packaging |
 | `.devcontainer/` | Reproducible development environment |
+| `site/` | Static ESP Web Tools installer, deployed with the matching firmware |
 | `docs/` | Hardware, debugging and signed-update documentation |
 
 ## License
