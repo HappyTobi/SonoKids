@@ -27,6 +27,7 @@ static std::unique_ptr<TestQueue> queue;
 static std::map<std::string, void (*)(void*)> workers;
 static int64_t now = 1000000;
 static std::vector<uint8_t> jpeg;
+static std::map<std::string, std::vector<uint8_t>> demo_artwork;
 static bool artwork_fails = false;
 static unsigned awake_brightness = 100;
 int64_t esp_timer_get_time() { return now; }
@@ -55,10 +56,11 @@ static void run(const char* name) {
     try { workers.at(name)(nullptr); }
     catch (const Yield&) {}
 }
-bool sonokids::fetch_artwork(const Config&, const std::string&, std::vector<uint8_t>& bytes,
+bool sonokids::fetch_artwork(const Config&, const std::string& image, std::vector<uint8_t>& bytes,
                             std::string& error) {
     if (artwork_fails) { error = "Synthetic unavailable cover"; return false; }
-    bytes = jpeg;
+    if (demo_artwork.empty()) bytes = jpeg;
+    else bytes = demo_artwork.at(image);
     return true;
 }
 void sonokids::board::set_awake_brightness(unsigned percent) {
@@ -243,10 +245,15 @@ static void capture(const std::string& path) {
 }
 
 int main(int argc, char** argv) {
-    assert(argc == 3);
-    std::ifstream input(argv[1], std::ios::binary);
-    jpeg.assign(std::istreambuf_iterator<char>(input), {});
-    assert(!jpeg.empty());
+    const bool demo = argc == 4 && std::string(argv[3]) == "--demo";
+    assert(argc == 3 || demo);
+    auto read_image = [](const std::string& path) {
+        std::ifstream input(path, std::ios::binary);
+        std::vector<uint8_t> bytes(std::istreambuf_iterator<char>(input), {});
+        assert(!bytes.empty());
+        return bytes;
+    };
+    if (!demo) jpeg = read_image(argv[1]);
     lv_init();
     auto* display = lv_display_create(480, 480);
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
@@ -267,10 +274,32 @@ int main(int argc, char** argv) {
         data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
     });
     FakeApp app;
+    if (demo) {
+        app.cfg.tiles.clear();
+        app.state.volume = 12;
+        for (const auto& item : {
+                std::pair<const char*, const char*>{"forest", "Forest friends"},
+                {"space", "Rocket picnic"}, {"moon", "Sleepy moon"}, {"ocean", "Ocean songs"}}) {
+            const auto image = std::string("mock://") + item.first;
+            demo_artwork[image] = read_image(std::string(argv[1]) + "/" + item.first + ".jpg");
+            app.cfg.tiles.push_back({item.first, item.second,
+                std::string("library://playlist/") + item.first, "playlist", image});
+        }
+    }
     unicode_fonts();
     ui.start(app, "Configure music in the parent website");
     pump();
     run("cover_fetch"); pump();
+    if (demo) {
+        assert(visible("Forest friends") && visible("Rocket picnic") &&
+               visible("Sleepy moon") && visible("Ocean songs") && visible("40%"));
+        capture(std::string(argv[2]) + "/shelf.ppm");
+        click(120, 110); run("child_control"); pump();
+        assert(visible("Playing") && visible("Forest friends") && app.calls.back() == "play:forest");
+        capture(std::string(argv[2]) + "/player.ppm");
+        std::cout << "Captured real LVGL shelf/player with original illustrated demo covers\n";
+        return 0;
+    }
     assert(visible("Sonokids") && visible("Favourite 1") && visible("Favourite 4") && visible("50%"));
     assert(!visible("Favourite 5") && !visible("My music"));
     app.cfg.display_brightness = 40; pump();

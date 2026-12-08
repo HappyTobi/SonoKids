@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Install Sonokids on the ESP32-4848S040C from your browser.">
+  <meta name="description" content="A little music shelf for little listeners. Discover Sonokids and install the Music Assistant touchscreen remote on your ESP32 display.">
   <title>Install Sonokids</title>
   <link rel="icon" href="images/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
@@ -11,32 +11,74 @@
   <script defer src="app.js"></script>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <main>
-  <header><img src="images/logo.svg" width="300" height="70" alt="Sonokids record-bear logo">
-    <p>A little music shelf. A big world of favourites.</p></header>
-  <h1>Install Sonokids</h1>
-  <p>A kids' touchscreen remote for Music Assistant, with a parent webpage hosted on the display.</p>
-  <section>
-    <h2>What is Sonokids?</h2>
-    <p>The idea is simple: let children choose their favourite music and stories
-      independently, without a phone, account menus or an overwhelming music library.
-      Their screen shows only the covers you have chosen. A tap starts a favourite;
-      play/pause and volume controls keep everyday listening simple.</p>
-    <p>Parents build the music shelf from tracks, albums and playlists using a
-      webpage hosted directly on the display. From there, you choose one speaker
-      or group, give favourites child-friendly names, and set the child's volume
-      range, screen brightness and orientation.</p>
-    <p>Sonokids is a remote control, not a speaker. Your existing Music Assistant
-      server manages music services and streams the audio to the selected output.
-      The ESP32 handles the touchscreen and settings page; no extra Sonokids
-      server or local audio hardware is needed.</p>
-  </section>
-  <div class="previews">
-    <figure><img src="images/display-shelf.png" alt="Sonokids cover shelf"><figcaption>Child music shelf</figcaption></figure>
-    <figure><img src="images/display-player.png" alt="Sonokids player and volume controls"><figcaption>Simple player controls</figcaption></figure>
+  <header class="topbar">
+    <a class="brand" href="#main" aria-label="Sonokids home"><img src="images/logo.svg" width="240" height="56" alt="Sonokids record-bear logo"></a>
+    <nav aria-label="Main navigation">
+      <a href="#experience">The idea</a>
+      <a href="#installation">Install</a>
+      <a class="source-link" href="https://github.com/HappyTobi/SonoKids">GitHub <span aria-hidden="true">&nearr;</span></a>
+    </nav>
+  </header>
+  <div class="hero" id="main">
+    <div class="hero-copy">
+      <p class="eyebrow">A LITTLE MUSIC SHELF. A BIG WORLD OF FAVOURITES.</p>
+      <h1>Little hands.<br><span>Big favourites.</span></h1>
+      <p class="lead">Their favourite songs and stories. One happy little screen.
+        A touchscreen music remote that lets kids choose what to play,
+        while you choose what belongs on their shelf.</p>
+      <div class="hero-actions">
+        <a class="button" href="#installation">Install Sonokids <span aria-hidden="true">&rarr;</span></a>
+        <a class="text-link" href="#experience">Meet the player <span aria-hidden="true">&darr;</span></a>
+      </div>
+      <ul class="tags" aria-label="Project essentials">
+        <li>ESP32-S3 display</li><li>Music Assistant</li><li>Open source</li>
+      </ul>
+    </div>
+    <figure class="hero-preview">
+      <div class="device-frame"><img src="images/display-player.png" width="480" height="480"
+        alt="Real Sonokids player showing a smiling fox from the Forest friends demo playlist and a 40 percent volume setting"></div>
+      <figcaption><span class="status-dot" aria-hidden="true"></span> Small screen. Big independence.</figcaption>
+    </figure>
   </div>
-  <section>
-    <h2>Before connecting</h2>
+  <section class="experience" id="experience">
+    <div class="section-heading">
+      <p class="eyebrow">LESS SCROLLING. MORE DANCING.</p>
+      <h2>Favourites, front and centre.</h2>
+      <p>No account menus. No endless library. Just a friendly shelf of covers
+        they recognise, ready for a little tap.</p>
+    </div>
+    <div class="features">
+      <article><span class="feature-number">01</span><h3>Made for little listeners</h3>
+        <p>Tap a cover to start music or a story. Pause, play and adjust the volume
+          with simple controls. No settings on the child screen.</p></article>
+      <article><span class="feature-number">02</span><h3>Their shelf. Your choices.</h3>
+        <p>Pick tracks, albums and playlists from the built-in parent webpage.
+          Choose one speaker or group, set the child's volume range and adjust
+          the screen.</p></article>
+      <article><span class="feature-number">03</span><h3>Your music, already at home</h3>
+        <p>Music Assistant handles music services and streams to your speakers.
+          Sonokids is the remote: no extra Sonokids server or audio hardware needed.</p></article>
+    </div>
+    <div class="previews">
+      <figure><img src="images/display-shelf.png" width="480" height="480" loading="lazy"
+        alt="Real Sonokids shelf with Forest friends, Rocket picnic, Sleepy moon and Ocean songs illustrated demo covers">
+        <figcaption><span class="preview-label">THE MUSIC SHELF</span> A few favourites. All theirs.</figcaption></figure>
+      <figure><img src="images/display-player.png" width="480" height="480" loading="lazy"
+        alt="Real Sonokids player with fox artwork, play and pause controls, and the child volume slider">
+        <figcaption><span class="preview-label">THE PLAYER</span> One tap to their happy place.</figcaption></figure>
+    </div>
+    <p class="demo-note">Real application screenshots with original, illustrated demo playlists.
+      No music is included; add favourites from your own Music Assistant library.</p>
+  </section>
+  <section class="install-panel" id="installation">
+    <div class="section-heading">
+      <p class="eyebrow">FROM LITTLE DISPLAY TO LITTLE MUSIC SHELF</p>
+      <h2>Ready for a first listen?</h2>
+      <p>Install from your browser, then make the shelf your own.</p>
+    </div>
+    <h3>Before connecting</h3>
     <ol>
       <li>Use the supported <strong>ESP32-4848S040C / Guition ESP32-S3-4848S040</strong>
         with 16 MB flash, 8 MB PSRAM, ST7701S and GT911. Chip detection alone does not verify the display board.</li>
@@ -47,8 +89,8 @@
         For an existing installation, prefer the built-in signed OTA updater.</li>
     </ol>
     <p><a href="https://github.com/HappyTobi/SonoKids/blob/main/docs/hardware.md">Backup and hardware instructions</a></p>
-    <p id="buildStatus" role="status">Loading the latest published build…</p>
-    <p id="browserStatus" role="status"></p>
+    <p id="buildStatus" class="build-badge" role="status">Loading the latest published build…</p>
+    <p id="browserStatus" class="hint" role="status"></p>
     <label class="ack"><input type="checkbox" id="acknowledge">
       I have the correct board, backed up its firmware and accept that all device settings will be erased.</label>
     <esp-web-install-button id="installer" manifest="firmware/manifest.json" hidden>
@@ -56,27 +98,38 @@
       <span slot="unsupported">This browser does not support Web Serial. Use desktop Chrome or Edge.</span>
       <span slot="not-allowed">Open this page over HTTPS to access Web Serial.</span>
     </esp-web-install-button>
-    <noscript>JavaScript is required for browser flashing. Use the command-line instructions instead.</noscript>
+    <noscript>JavaScript is required for browser flashing. Use the <a href="#manual-installation">command-line instructions</a> instead.</noscript>
     <div id="downloads" hidden>
       <h3>Which binary do I need?</h3>
-      <p><a href="firmware/sonokids-factory.bin" download>Factory binary</a>:
-        the complete first-install image, including the bootloader, partition
+      <div class="binary-options">
+      <article class="binary-card"><p class="eyebrow">FIRST INSTALL / RESET</p>
+      <h4><a href="firmware/sonokids-factory.bin" download>Factory binary <span aria-hidden="true">&darr;</span></a></h4>
+      <p>
+        The complete first-install image, including the bootloader, partition
         table and application. Use it for a new device or a deliberate factory
         reset. <strong>It erases existing firmware and all settings.</strong>
         This is the image used by the browser installer, not by OTA updates.</p>
-      <p><a href="firmware/sonokids.bin" download>Application binary</a>:
-        only the Sonokids firmware, for an existing compatible installation.
+      </article>
+      <article class="binary-card"><p class="eyebrow">EXISTING SONOKIDS INSTALLATION</p>
+      <h4><a href="firmware/sonokids.bin" download>Application binary <span aria-hidden="true">&darr;</span></a></h4>
+      <p>
+        Only the Sonokids firmware, for an existing compatible installation.
         Used for application-only USB updates and, with its signed release
         manifest, by the built-in OTA updater. These update paths preserve
         Wi-Fi settings and favourites. It is not a complete first-install image;
         do not flash it at address 0.</p>
-      <a href="firmware/build.json">Version and SHA-256</a>
+      </article>
+      </div>
+      <p class="hint"><a href="firmware/build.json">Version and SHA-256</a></p>
     </div>
     <p class="hint">Every successful main-branch build is development firmware, not a manually tested stable release.
       Flashing starts only after you select a serial port and confirm in the installer dialog.</p>
   </section>
-  <section id="manual-installation">
-    <h2>Manual installation with Python</h2>
+  <section class="manual-section" id="manual-installation">
+    <p class="eyebrow">PREFER THE COMMAND LINE?</p>
+    <details>
+    <summary><h2>Manual installation with Python</h2></summary>
+    <div class="guide-body">
     <p>No Web Serial browser? Use the <strong>esptool Python flashing utility</strong>
       instead. You do not need to compile Sonokids or install the ESP-IDF SDK
       to flash a downloaded factory binary.</p>
@@ -119,16 +172,24 @@ python -m esptool --chip esp32s3 --port PORT --baud 115200 read_flash 0 ALL vend
       directory in an activated ESP-IDF environment. Do not repeat the erase
       command, use the factory image for an application update, or write an
       application binary at address 0.</p>
+    </div>
+    </details>
   </section>
-  <section>
-    <h2>After installation</h2>
+  <section class="setup-panel">
+    <p class="eyebrow">ONE LAST LITTLE STEP</p>
+    <h2>Make it their music shelf.</h2>
+    <h3>After installation</h3>
     <p>Join <strong>Sonokids-...</strong> Wi-Fi with password <strong>0000000000</strong>
       and open <strong>http://192.168.4.1</strong>. Configure home Wi-Fi, your direct Music
       Assistant API and token, one output, and a few favourites. Wi-Fi setup happens
       on the device's webpage, not in this serial installer.</p>
     <p>The parent website intentionally has no login and uses HTTP. Use a trusted private network only.</p>
   </section>
-  <footer><a href="https://github.com/HappyTobi/SonoKids">Source and documentation</a> · Apache 2.0</footer>
+  <footer>
+    <p>A little music shelf. Made for your family.</p>
+    <div><a href="https://github.com/HappyTobi/SonoKids">Source and documentation <span aria-hidden="true">&nearr;</span></a>
+      <span>Apache 2.0</span></div>
+  </footer>
 </main>
 </body>
 </html>

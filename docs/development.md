@@ -117,8 +117,16 @@ local synthetic fixtures and never send commands to a device or speaker.
 
 Run `python3 tools/screenshots.py` after activating IDF to regenerate README
 images. It uses the real LVGL test renderer and parent frontend with synthetic
-fixtures, plus installed Chrome/Chromium. It never accesses the live device,
-Music Assistant or household artwork. The record-bear SVG is the selected logo.
+fixtures, plus installed Chrome/Chromium. The original kids' cover illustrations
+live in `docs/images/demo/`; the script rasterizes them to device-sized JPEGs
+and renders the same four demo playlists on both interfaces. It never accesses
+the live device, Music Assistant or household artwork. The record-bear SVG is
+the selected logo. Demo illustrations are not bundled music.
+
+Run `python3 tests/installer_layout.py` for the static installer's responsive
+artwork, navigation, factory-install acknowledgement and expandable manual-guide
+checks at the same five viewport widths. Its firmware metadata and installer
+element are local fixtures; it never loads the external flasher or opens a port.
 
 The checked-in `components/ui/fonts/sonokids_text_*.c` files are generated from
 Montserrat Medium 7.200 in the pinned LVGL component, under the included SIL OFL

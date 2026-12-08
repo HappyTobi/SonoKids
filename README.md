@@ -23,15 +23,17 @@ Sonokids server, Home Assistant automation or direct Spotify integration is need
 |---|---|
 | ![Touchscreen music shelf](docs/images/display-shelf.png) | ![Player with play/pause and volume controls](docs/images/display-player.png) |
 
-These are screenshots of the production LVGL renderer with synthetic test
-covers, not photographs of the physical LCD.
+These are screenshots of the production LVGL renderer with original illustrated
+demo playlists for children, not photographs of the physical LCD. The demo
+content is not bundled music or a connection to a household library.
 
 <details>
 <summary>Parent webpage</summary>
 
 ![Parent configuration and music shelf](docs/images/parents.png)
 
-The actual parent frontend, shown with synthetic settings and no household data.
+The actual parent frontend, shown with the same illustrated demo shelf and
+synthetic settings. No household data is shown.
 </details>
 
 ### For children
