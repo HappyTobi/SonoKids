@@ -89,6 +89,101 @@ partially read file is valid.
 For subsequent local application-only development builds, use
 `idf.py -p PORT app-flash monitor` without repeating the NVS erase.
 
+## Manual installation with Python
+
+This installs a **prebuilt factory binary** using the esptool Python flashing
+utility instead of the browser installer. You do not need the ESP-IDF SDK or
+to compile the firmware. It is for a first installation or a deliberate
+factory reset on the supported 16 MB board, **not a settings-preserving update**.
+Never run these erase/write commands just to diagnose an existing installation.
+
+1. Install Python and create a virtual environment. On macOS/Linux:
+
+   ```sh
+   python3 -m venv .venv
+   source .venv/bin/activate
+   python -m pip install "esptool==4.14.0"
+   ```
+
+   On Windows, use Command Prompt instead of a Unix shell:
+
+   ```bat
+   py -3 -m venv .venv
+   .venv\Scripts\activate.bat
+   python -m pip install "esptool==4.14.0"
+   ```
+
+   Keep this environment active for the remaining commands. An existing
+   ESP-IDF environment with esptool 4.x can also be used without installing
+   another copy.
+
+2. Download `sonokids-factory.bin` and `SHA256SUMS` from the
+   [same GitHub Release](https://github.com/HappyTobi/SonoKids/releases/latest).
+   Private releases require signing in to GitHub. Open a terminal in the download
+   directory, outside the source checkout, and calculate the binary's checksum:
+
+   ```sh
+   shasum -a 256 sonokids-factory.bin
+   ```
+
+   On Linux, `sha256sum sonokids-factory.bin` is another option; on Windows
+   Command Prompt use `certutil -hashfile sonokids-factory.bin SHA256`.
+   Compare the result with the `sonokids-factory.bin` entry in `SHA256SUMS`.
+   Stop if they differ. Do not mix files from different releases or substitute
+   the application-only `sonokids-VERSION.bin`.
+
+3. Connect the board with a USB data cable and stable power. Close browser
+   installers and serial monitors first. Replace `PORT` in **every command**
+   with the board's actual USB-UART port: for example `/dev/cu.usbserial-...`
+   on macOS, `/dev/ttyUSB0` on Linux, or `COM3` on Windows. Compare the serial
+   port list before and after connecting; Windows lists it in Device Manager.
+   Use one port, not two aliases for the same device.
+
+   Confirm the detected flash is 16 MB, then back up **all** existing flash:
+
+   ```sh
+   python -m esptool --chip esp32s3 --port PORT flash_id
+   python -m esptool --chip esp32s3 --port PORT --baud 115200 read_flash 0 ALL vendor-backup.bin
+   ```
+
+   The backup must complete successfully and be exactly 16,777,216 bytes.
+   Save it and its SHA-256 privately outside Git: flash backups may contain
+   credentials. For unreliable serial reads, use the repository's existing
+   [digest-verified, resumable backup script](development.md#usb-and-debug)
+   from a source checkout instead. Never erase after a failed/partial backup.
+
+4. **Destructive step: first installation or factory reset only.** After
+   confirming the board, checksum and complete backup, run this single command
+   from the directory containing the factory binary:
+
+   ```sh
+   python -m esptool --chip esp32s3 --port PORT --baud 115200 write_flash --erase-all 0x0 sonokids-factory.bin
+   ```
+
+   This erases the entire flash, including Wi-Fi, Music Assistant credentials,
+   favourites and the previous firmware. The merged image is written at
+   **address 0** and includes the bootloader, partition table, initial OTA
+   selection data and application. Do not use an application-only image here.
+   Wait for esptool's successful write/verification; do not unplug during it.
+   If it fails, do not assume installation succeeded: check the cable, power,
+   port and board's download-mode instructions before retrying.
+
+5. Reset or power-cycle the board. Join `Sonokids-...` using password
+   **0000000000**, then open **http://192.168.4.1** to configure Wi-Fi, Music
+   Assistant, one output and favourites.
+
+### Later updates without a factory reset
+
+Prefer the built-in **signed OTA updater** on a compatible existing Sonokids
+installation. It verifies the release manifest and signature before installing;
+the application binary alone is not a signed OTA package.
+
+For local source builds, activate ESP-IDF, build the project, then run
+`idf.py -p PORT app-flash` from the project directory. This uses the build's
+application-flash instructions instead of guessing an OTA slot's address.
+Do not repeat `--erase-all`, the initial NVS erase or the factory install.
+Application-only updates preserve the existing configuration partition.
+
 ## Recovery
 
 An unbootable pending OTA app rolls back through the ESP-IDF bootloader.

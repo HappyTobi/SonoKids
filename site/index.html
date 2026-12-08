@@ -75,6 +75,51 @@
     <p class="hint">Every successful main-branch build is development firmware, not a manually tested stable release.
       Flashing starts only after you select a serial port and confirm in the installer dialog.</p>
   </section>
+  <section id="manual-installation">
+    <h2>Manual installation with Python</h2>
+    <p>No Web Serial browser? Use the <strong>esptool Python flashing utility</strong>
+      instead. You do not need to compile Sonokids or install the ESP-IDF SDK
+      to flash a downloaded factory binary.</p>
+    <ol>
+      <li>Install Python, create a virtual environment and install esptool.
+        These examples use a macOS/Linux terminal; see the
+        <a href="https://github.com/HappyTobi/SonoKids/blob/main/docs/hardware.md#manual-installation-with-python">full guide for Windows commands</a>.
+        <pre><code>python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install "esptool==4.14.0"</code></pre>
+      </li>
+      <li>Download <strong>sonokids-factory.bin</strong> and <strong>SHA256SUMS</strong>
+        from the <a href="https://github.com/HappyTobi/SonoKids/releases/latest">same GitHub Release</a>.
+        In the download directory, calculate the binary's SHA-256 and compare it
+        with its entry in SHA256SUMS. Stop if they do not match.
+        <pre><code>shasum -a 256 sonokids-factory.bin</code></pre>
+      </li>
+      <li>Connect the supported board with a USB data cable and close serial monitors.
+        Replace <code>PORT</code> in every command with your actual serial port,
+        such as <code>/dev/cu.usbserial-...</code>, <code>/dev/ttyUSB0</code> or
+        <code>COM3</code>. Confirm 16 MB flash, then make a complete backup before erasing.
+        Store the backup privately outside the project: it may contain credentials.
+        <pre><code>python -m esptool --chip esp32s3 --port PORT flash_id
+python -m esptool --chip esp32s3 --port PORT --baud 115200 read_flash 0 ALL vendor-backup.bin</code></pre>
+        If the backup fails, stop and use the
+        <a href="https://github.com/HappyTobi/SonoKids/blob/main/docs/development.md#usb-and-debug">digest-verified backup script</a>;
+        an incomplete backup is not safe to restore.
+      </li>
+      <li><strong>First installation / factory reset only: the next command erases
+        the entire flash, including Wi-Fi, Music Assistant credentials and favourites.</strong>
+        Run it only after confirming the board and completing your backup.
+        <pre><code>python -m esptool --chip esp32s3 --port PORT --baud 115200 write_flash --erase-all 0x0 sonokids-factory.bin</code></pre>
+        Wait for successful verification, then reset or power-cycle the board and
+        follow “After installation” below. Do not disconnect power while flashing.
+      </li>
+    </ol>
+    <h3>Updating an existing Sonokids device</h3>
+    <p>Prefer the built-in signed OTA updater to preserve settings. For a local
+      source build, use <code>idf.py -p PORT app-flash</code> from the project
+      directory in an activated ESP-IDF environment. Do not repeat the erase
+      command, use the factory image for an application update, or write an
+      application binary at address 0.</p>
+  </section>
   <section>
     <h2>After installation</h2>
     <p>Join <strong>Sonokids-...</strong> Wi-Fi with password <strong>0000000000</strong>

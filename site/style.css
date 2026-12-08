@@ -17,6 +17,8 @@ figcaption{font-size:.9rem;text-align:center;padding:8px}
 .ack{display:flex;align-items:flex-start;gap:12px;margin:22px 0}
 input{width:24px;height:24px;flex-shrink:0;accent-color:#ff713c}
 li{margin:12px 0}
+code{font-family:ui-monospace,monospace;font-size:.85em}
+pre{overflow-x:auto;background:#101410;border-radius:12px;padding:16px}
 footer{text-align:center}
 [hidden]{display:none!important}
 @media(max-width:540px){main{padding:22px 14px}section{padding:18px}.previews{gap:12px}h1{font-size:2rem}}

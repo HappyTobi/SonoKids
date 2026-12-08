@@ -136,6 +136,16 @@ including saved settings. Back up the vendor firmware first.** Existing
 Sonokids devices should normally use the settings-preserving signed OTA updater.
 See [installer and release setup](docs/updates.md#main-build-publishing-and-browser-installer).
 
+### Manual installation with Python
+
+Without a Web Serial browser, use the **esptool Python utility** to install a
+downloaded factory binary; no ESP-IDF SDK or compilation is required. The
+[step-by-step command-line guide](docs/hardware.md#manual-installation-with-python)
+covers tool installation, serial-port selection, release checksum verification,
+backing up the board and flashing. **This is also a factory installation and
+erases all settings.** For an existing Sonokids installation, prefer signed OTA
+or an ESP-IDF application-only update instead.
+
 ## Build and first setup
 
 The firmware uses **C++17, ESP-IDF 5.4.2 and LVGL 9.2.2**. The parent website
