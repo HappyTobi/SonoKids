@@ -1,0 +1,190 @@
+# Sonokids
+
+**A touchscreen music player for kids, powered by Music Assistant.**
+
+Sonokids turns an ESP32-S3 touch display into a simple music shelf: children
+choose a favourite cover, press play or pause, and adjust the volume. Parents
+choose the available music and the speaker from a webpage hosted directly on
+the display.
+
+The ESP32 is a **remote control, not an audio player**. Music Assistant handles
+your music services, accounts, queues and streaming to speakers. No additional
+Sonokids server, Home Assistant automation or direct Spotify integration is needed.
+
+> **Development firmware.** The parent webpage uses HTTP without a login.
+> Anyone who can reach the device can control it and change its settings.
+> Use a trusted private network only; never expose it to the internet.
+
+## What it can do
+
+### For children
+
+- **A curated music shelf:** up to 48 tracks, albums or playlists, four covers
+  per page, with child-friendly custom titles.
+- **Tap to play:** a cover tap replaces the selected speaker's queue and starts
+  the favourite in order. A larger player view provides play/pause and a
+  **My music** button to return to the shelf.
+- **Simple volume controls:** a slider and +/- buttons, with the child's
+  0-100% range mapped to the parent-configured speaker-volume limit.
+- **No settings to navigate:** no output selection, account setup or library
+  search on the child display.
+- **Display comfort:** configurable brightness, automatic dimming after one
+  minute and screen-off after two. The first touch only wakes the screen.
+
+### For parents
+
+Open the device's webpage from a phone or computer on the same network:
+
+- Connect to Music Assistant and select **one existing speaker or group**.
+  Existing group members are shown; Sonokids does not create or edit groups.
+- Search connected provider catalogues or browse the saved Music Assistant
+  library for tracks, albums and playlists, with cover previews.
+- Add, remove, reorder and rename favourites without changing their canonical
+  Music Assistant identity.
+- Set the child volume limit, awake brightness and screen rotation in
+  **90-degree steps**; touch controls rotate with the display.
+- Scan nearby **2.4 GHz Wi-Fi** networks and see signal strength before saving.
+- Read **Logs**, refreshed every five seconds, with connection status and the
+  latest 32 diagnostic events. Logs stay in RAM and reset on restart.
+
+The parent page and display share a charcoal/orange theme and record-bear logo.
+Display fonts support accented Latin text, Cyrillic and common punctuation.
+Emoji, CJK and universal Unicode coverage are not included.
+
+### How playback works
+
+```text
+Child touch display ─┐
+                    ├─ Sonokids on ESP32 ── Music Assistant ── Speaker or group
+Parent web browser ─┘
+```
+
+Music providers and speaker protocols remain entirely in Music Assistant.
+For example, Spotify needs to be configured there, and HomePod/AirPlay support
+depends on the players exposed by your Music Assistant installation.
+
+Disconnected actions are not queued for later. Playback commands with an
+uncertain outcome are never automatically replayed. Preparing a playlist or
+group can take time; playback acknowledgement has a 60-second timeout.
+
+The volume limit applies to **volume commands from the child display**, not
+as a global speaker limit. With a 30% limit, child 50% requests speaker 15%,
+and child 100% requests speaker 30%. Saving a limit does not change the live
+volume; other Music Assistant clients can still change it independently.
+The slider sends its final value 1.5 seconds after adjustment; +/- is immediate.
+Groups use Music Assistant's group-volume API when supported.
+
+## Hardware
+
+The implemented target is the **Guition ESP32-S3-4848S040 / ESP32-4848S040C**
+board family:
+
+| Part | Specification |
+|---|---|
+| Microcontroller | ESP32-S3 |
+| Display | 4-inch, 480 x 480 RGB LCD with ST7701S controller |
+| Touch | GT911 capacitive touchscreen |
+| Flash | 16 MB |
+| PSRAM | 8 MB, octal |
+| Network | 2.4 GHz Wi-Fi |
+| Development connection | USB-to-UART for flashing and serial logs |
+| Audio output | An existing Music Assistant speaker or group on your network |
+
+You also need stable power, a data-capable USB connection and a running
+[Music Assistant](https://www.music-assistant.io/) server with an access token,
+music sources and at least one configured player. No local DAC, amplifier or
+speaker is required on the ESP32.
+
+**Check the actual board revision before flashing or wiring anything.**
+Similar-looking boards can use different pins, panels and timings.
+The panel needs RGB666 input initialization despite the RGB565 framebuffer;
+the included driver handles this. Native USB-JTAG pins overlap touch/display
+signals, so a USB serial connection does not imply usable JTAG.
+See [hardware, pinout and recovery](docs/hardware.md).
+
+## Build and first setup
+
+The firmware uses **C++17, ESP-IDF 5.4.2 and LVGL 9.2.2**. The parent website
+is embedded in the application; there is no separate web server to install.
+
+```sh
+git clone https://github.com/HappyTobi/SonoKids.git sonokids
+cd sonokids
+```
+
+Open the folder in VS Code and choose **Reopen in Container**, or use a native
+ESP-IDF 5.4.2 environment. The devcontainer includes the compiler, GDB,
+OpenOCD, serial tools and static-analysis tools; USB access depends on the host.
+
+```sh
+# In the devcontainer, or after sourcing ESP-IDF's export.sh:
+idf.py set-target esp32s3
+idf.py build
+python3 tools/test.py
+```
+
+1. **Back up the complete vendor flash before the first installation.**
+   Follow the [initial-flash instructions](docs/hardware.md#preserve-the-vendor-firmware);
+   the partition layout changes, so do not skip the backup or guess offsets.
+2. Flash the firmware, then join the device's `Sonokids-...` Wi-Fi network
+   using password **0000000000**.
+3. Open **http://192.168.4.1**. Scan/select your home Wi-Fi and save its
+   credentials. Reconnect your browser to the home network when the device joins.
+4. Open the device's HTTP address shown during setup. Enter the **direct Music
+   Assistant API URL** and token, save, then test the connection. Do not use a
+   Home Assistant ingress URL.
+5. Select one speaker or group, add favourites to the music shelf, and set the
+   child volume limit, brightness and orientation.
+
+The setup access point stops after Wi-Fi connects and returns after repeated
+connection failures. On the LAN, `http://sonokids.local` is also available where
+mDNS works. Use `http://`, not `https://`.
+
+For later local application updates, use `idf.py -p PORT app-flash` and preserve
+NVS; do not repeat first-install erases. See
+[development and debugging](docs/development.md) for native macOS setup,
+USB access, mock Music Assistant, tests and font regeneration.
+
+## Updates and current limitations
+
+Signed stable GitHub Release updates and two-slot rollback are implemented.
+**Automatic installation is not configured in the default build:** a trusted
+signing public key must be provisioned at build time and the release repository
+configured on the device. Publishing this source repository alone does not
+enable OTA. CI builds firmware and unsigned candidates; it does not sign,
+publish releases or deploy devices. See [signed updates](docs/updates.md).
+
+- Music Assistant API contracts were checked against **2.10.15 / schema 65**.
+  Provider, player and group capabilities depend on your server.
+- Named catalogue searches return up to 12 matches; refine the search for more
+  specific results. Empty searches page through saved library items.
+- Music Assistant supplies the audio and covers; this is not an offline player.
+  Curated settings remain stored when Wi-Fi or Music Assistant is unavailable.
+- Secure boot and flash/NVS encryption are not enabled. Physical flash reads
+  can reveal saved credentials; no eFuses are burned automatically.
+- HTTP parent configuration transmits entered credentials without encryption.
+  HTTPS/WSS connections **to Music Assistant** verify certificates; plain
+  HTTP/WS to MA is supported only for a trusted LAN.
+
+This is not yet a claim of unattended appliance readiness. Check the
+[hardware acceptance checklist](docs/hardware.md#acceptance) on your own board,
+and use only deliberately selected test speakers. Automated tests use synthetic
+data and do not control household speakers.
+
+## Project layout
+
+| Directory | Contents |
+|---|---|
+| `main/` | Application startup and component integration |
+| `components/` | Board, touch UI, Music Assistant, parent website, networking and OTA |
+| `tests/` | Host tests, real LVGL rendering and synthetic protocol fixtures |
+| `tools/` | Flash backup, tests, mock server, font generation and release packaging |
+| `.devcontainer/` | Reproducible development environment |
+| `docs/` | Hardware, debugging and signed-update documentation |
+
+## License
+
+Sonokids code is licensed under the [Apache License 2.0](LICENSE).
+Third-party components retain their own licenses. The bundled generated
+Montserrat fonts are distributed under the
+[SIL Open Font License 1.1](components/ui/fonts/OFL.txt).

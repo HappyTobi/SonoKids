@@ -1,0 +1,17 @@
+{
+  "name": "Sonokids ESP-IDF 5.4.2",
+  "build": {"dockerfile": "Dockerfile", "context": ".."},
+  "remoteUser": "root",
+  "customizations": {
+    "vscode": {
+      "extensions": ["espressif.esp-idf-extension", "ms-vscode.cpptools"],
+      "settings": {
+        "idf.espIdfPath": "/opt/esp/idf",
+        "idf.toolsPath": "/opt/esp",
+        "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json"
+      }
+    }
+  },
+  "postCreateCommand": "bash -lc '. \"$IDF_PATH/export.sh\" >/dev/null && idf.py build && python tools/test.py'",
+  "forwardPorts": [8095]
+}

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sonokids · Parents</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<header><div class="brand">
+  <svg class="brand-mark" viewBox="0 0 38 38" aria-hidden="true">
+    <g fill="#252525" stroke="#f4f3ef"><circle cx="7.5" cy="5.5" r="5"/><circle cx="29.5" cy="5.5" r="5"/><circle cx="18.5" cy="20.5" r="13"/></g>
+    <g fill="#ff713c"><circle cx="7.5" cy="5.5" r="1.5"/><circle cx="29.5" cy="5.5" r="1.5"/><circle cx="18.5" cy="20.5" r="4.5"/></g>
+    <g fill="none" stroke="#777"><circle cx="18.5" cy="20.5" r="10"/><circle cx="18.5" cy="20.5" r="7"/></g>
+    <circle cx="18.5" cy="20.5" r="1.5" fill="#141414"/><g fill="#f4f3ef"><circle cx="13" cy="16" r="1"/><circle cx="24" cy="16" r="1"/></g>
+  </svg>
+  <div><span class="eyebrow">SONOKIDS · PARENTS</span><h1>A little music, their way.</h1></div>
+</div></header>
+<main>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <div id="application">
+    <section>
+      <h2>Local setup</h2>
+      <p>No parent login is required. This page uses unencrypted HTTP: anyone on this network can change settings, and entered Wi-Fi credentials and MA tokens can be intercepted. Use only on a trusted private network; never expose this device to the internet.</p>
+    </section>
+    <section>
+      <div class="section-title"><h2>Logs</h2><button id="refreshStatus" class="secondary">Refresh</button></div>
+      <p id="statusUpdated" class="hint">Live device status · Auto-refresh every 5 seconds</p>
+      <p id="status" aria-live="polite">Connecting…</p>
+      <p id="updateStatus"></p>
+      <div class="controls"><button id="pause">Pause</button><button id="resume">Resume</button></div>
+      <p class="hint">The latest 32 events are kept on the device until restart, even while this page is closed. Times are since boot; consecutive repeats are grouped. Newest events appear first.</p>
+      <p id="logStatus" class="hint" role="status">Loading event history…</p>
+      <ol id="eventLog" class="event-log" aria-label="Device event history"></ol>
+    </section>
+    <section>
+      <h2>Connection &amp; settings</h2>
+      <form id="configForm">
+        <div class="columns">
+          <fieldset><legend>Wi-Fi</legend>
+            <button type="button" id="scanWifi" class="secondary">Scan Wi-Fi networks</button>
+            <label>Nearby networks <select id="wifiNetworks"><option value="">Scan to find nearby networks</option></select></label>
+            <p id="wifiScanStatus" class="hint" role="status">Signal strength is measured at Sonokids. Only 2.4 GHz networks are supported.</p>
+            <label>Network name <input id="wifiSsid" maxlength="32" autocomplete="off"></label>
+            <p class="hint">Choose a scanned network or enter a hidden network manually. Scanning does not change your connection; save settings to connect.</p>
+            <label class="check"><input id="replaceWifi" type="checkbox"> Replace Wi-Fi password (empty clears it)</label>
+            <label>Password <input id="wifiPassword" type="password" maxlength="64" autocomplete="off" disabled></label>
+            <p id="wifiSecret" class="hint"></p>
+          </fieldset>
+          <fieldset><legend>Music Assistant</legend>
+            <label>Server URL <input id="maUrl" type="url" placeholder="https://music.local:8095" maxlength="512"></label>
+            <p class="hint">Prefer HTTPS/WSS. HTTP/WS exposes the MA token on the network and is for an explicitly trusted private LAN only. TLS verification is never disabled.</p>
+            <label class="check"><input id="replaceToken" type="checkbox"> Replace access token (empty clears it)</label>
+            <label>Token <input id="maToken" type="password" maxlength="4096" autocomplete="off" disabled></label>
+            <p id="tokenSecret" class="hint"></p>
+            <label class="check"><input id="replaceCa" type="checkbox"> Replace custom CA (empty uses public roots)</label>
+            <label>PEM CA certificate <textarea id="maCa" maxlength="8192" rows="3" spellcheck="false" disabled></textarea></label>
+            <p id="caSecret" class="hint"></p>
+          </fieldset>
+        </div>
+        <fieldset><legend>Exactly one speaker or group</legend>
+          <label>Output <select id="output"><option value="">Choose one output</option></select></label>
+          <p id="members" class="hint">A group is one output; its members are shown here.</p>
+          <button type="button" id="loadPlayers" class="secondary">Refresh speakers &amp; groups</button>
+        </fieldset>
+        <fieldset id="volumeSettings"><legend>Volume</legend>
+          <label>Maximum speaker volume from the child display
+            <input id="maxVolume" type="range" min="0" max="100" step="1" value="30">
+            <output id="maxVolumeValue">30%</output>
+          </label>
+          <p class="hint">The child always sees 0–100%. With a limit of 30%, their 50% means 15% speaker volume and their 100% means 30%. Saving this limit does not send a volume command.</p>
+        </fieldset>
+        <fieldset id="displaySettings"><legend>Display</legend>
+          <label>Screen brightness
+            <input id="displayBrightness" type="range" min="5" max="100" step="1" value="100">
+            <output id="displayBrightnessValue">100%</output>
+          </label>
+          <p class="hint">Awake brightness, applied after saving. The screen still dims to 5% after one minute, turns off after two minutes, and wakes with a tap.</p>
+          <label>Screen rotation <select id="displayRotation">
+            <option value="0">0°</option><option value="90">90°</option>
+            <option value="180">180°</option><option value="270">270°</option>
+          </select></label>
+          <p class="hint">Rotates the screen and touch controls together. Takes effect after saving, without restarting.</p>
+        </fieldset>
+        <fieldset><legend>Stable firmware updates</legend>
+          <label class="check"><input id="autoUpdate" type="checkbox"> Automatically install verified stable releases when idle</label>
+          <label>Release repository (owner/repository) <input id="releaseRepo" maxlength="200" placeholder="owner/sonokids"></label>
+        </fieldset>
+        <div class="controls"><button>Save settings</button><button type="button" id="testConnection" class="secondary">Test saved connection</button></div>
+        <p class="hint">Saving Wi-Fi can disconnect this page. Rejoin your home network and use the address shown on Sonokids. Existing secrets are never downloaded; unchecked replacement fields preserve them.</p>
+      </form>
+    </section>
+    <section>
+      <h2>Their music shelf <span id="tileCount" class="hint"></span></h2>
+      <p>Only these curated items appear on the child’s screen. Edit a custom title, reorder, remove, or try one here.</p>
+      <ol id="curated" class="tiles"></ol>
+    </section>
+    <section>
+      <h2>Find a new favourite</h2>
+      <p>Enter a name to search Music Assistant and its connected provider catalogues, including Spotify when configured there. Leave search empty to browse your saved library.</p>
+      <form id="browseForm" class="controls browse-form">
+        <label>Kind <select id="mediaType"><option value="album">Albums</option><option value="playlist">Playlists</option><option value="track">Tracks</option></select></label>
+        <label>Search <input id="search" type="search" maxlength="160" placeholder="Name or artist"></label><button>Browse</button>
+      </form>
+      <p id="browseStatus" class="hint" role="status" aria-live="polite"></p>
+      <div id="results" class="tiles"></div>
+      <div class="controls"><button id="previous" class="secondary" disabled>Previous</button><span id="page"></span><button id="next" class="secondary" disabled>Next</button></div>
+      <p class="hint">Catalogue searches show up to 12 matches of the selected kind; refine your search for more. Saved-library browsing is paginated. Artwork is fetched only through this device; missing artwork uses a neutral music note.</p>
+    </section>
+  </div>
+</main>
+<footer>Trusted local networks only. Child controls stay on the physical Sonokids screen.</footer>
+</body>
+</html>

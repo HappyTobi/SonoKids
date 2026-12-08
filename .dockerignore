@@ -1,0 +1,17 @@
+build
+managed_components
+.git
+.venv
+tests/*_build
+__pycache__
+*.bin
+*.bin.*
+*.elf
+*.log
+*.key
+*.pem
+.env
+.env.*
+sdkconfig
+sdkconfig.old
+.DS_Store
