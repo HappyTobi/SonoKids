@@ -4,6 +4,11 @@
 
 **A touchscreen music player for kids, powered by Music Assistant.**
 
+> [!TIP]
+> **[Visit the Sonokids website and browser installer](https://happytobi.github.io/SonoKids/)**
+>
+> See the player, explore its features, and install the latest firmware.
+
 Sonokids turns an ESP32-S3 touch display into a simple music shelf: children
 choose a favourite cover, press play or pause, and adjust the volume. Parents
 choose the available music and the speaker from a webpage hosted directly on
@@ -123,11 +128,9 @@ See [hardware, pinout and recovery](docs/hardware.md).
 
 ## Browser installation
 
-The prepared installer address is
-**https://happytobi.github.io/SonoKids/**. It becomes available after this
-repository is public and GitHub Pages is enabled with **GitHub Actions** as its
-source. While the repository is private, CI still builds private releases and
-installer artifacts but deliberately skips public Pages deployment.
+**[Open the Sonokids website and browser installer](https://happytobi.github.io/SonoKids/)**.
+The live site includes screenshots, setup instructions and firmware downloads.
+GitHub Actions publishes the installer alongside its matching signed release.
 
 Use desktop Chrome or Edge with Web Serial, a USB data cable and the supported
 board. The page shows the exact main-build version and commit. It never opens
