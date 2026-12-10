@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Offline native-core checks with the actual LVGL TJpgDec and sanitizers."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+LVGL = ROOT / "managed_components/lvgl__lvgl"
+if not (LVGL / "src/libs/tjpgd/tjpgd.c").is_file():
+    raise SystemExit("Native artwork tests require pinned managed components restored by idf.py build")
+
+with tempfile.TemporaryDirectory(prefix="sonokids-native-") as directory:
+    build = Path(directory)
+    flags = ["-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
+             "-DLV_CONF_INCLUDE_SIMPLE", "-I" + str(ROOT / "tests/ui"), "-I" + str(LVGL)]
+    subprocess.run([os.environ.get("CC", "cc"), "-std=c99", *flags,
+                    "-c", str(LVGL / "src/libs/tjpgd/tjpgd.c"),
+                    "-o", str(build / "tjpgd.o")], check=True)
+    subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17",
+                    "-Wall", "-Wextra", "-Werror", *flags,
+                    "-I" + str(ROOT / "components/sonos_client/include"),
+                    str(ROOT / "components/sonos_client/content.cpp"),
+                    str(ROOT / "components/sonos_client/artwork.cpp"),
+                    str(ROOT / "tests/sonos_core.cpp"), str(build / "tjpgd.o"),
+                    "-o", str(build / "native")], check=True)
+    subprocess.run([str(build / "native"), str(ROOT / "tests/fixtures/cover.jpg"),
+                    str(ROOT / "tests/fixtures/sonos-cover-large.jpg"),
+                    str(ROOT / "tests/fixtures/sonos-cover-odd.jpg")],
+                   check=True, timeout=30)

@@ -2,16 +2,18 @@
 
 ## Current status
 
-**Planning complete; native Sonos implementation not started.** Saving this
-document does not approve firmware changes, device flashing or speaker commands.
+**P1 in progress: offline native content/artwork primitives implemented.**
+Native Sonos is not yet a selectable or functional backend. Offline
+implementation has been authorized; device access, flashing and speaker commands
+have not. Existing application behaviour is unchanged.
 
 - Existing implementation baseline:
   [`07ca1439f2886274711ae2333d749fb001dc7cf3`](https://github.com/HappyTobi/SonoKids/tree/07ca1439f2886274711ae2333d749fb001dc7cf3).
 - Isolated development branch: `sonos-backend-plan`.
 - Sonora research reference:
   [`2b5a95f043b1f24c2956f047b3bdfb1f88f58abc`](https://github.com/Bretteroo/Sonora/tree/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc).
-- Initial record: 2026-12-10. No native build, resource measurement or live
-  Sonos compatibility result exists yet.
+- Initial record: 2026-12-10. The first implementation increment below records
+  host/ESP32 compile and static-size evidence, not live Sonos compatibility.
 
 This is the repository's source of truth for this workstream. Keep architecture,
 progress and evidence together here rather than relying on conversation history.
@@ -24,7 +26,7 @@ requires a reason; `Done` requires the evidence described below.
 | Phase | Status | Completed / still missing |
 |---|---|---|
 | P0: architecture and reference research | Done | Isolated worktree, pinned source review, component boundaries, risks and proposed acceptance gates documented. No application changes. |
-| P1: feasibility and budgets | Pending | Native artwork/metadata fixtures, storage migration budget, linked-size/RAM/socket measurements and supported-device evidence. |
+| P1: feasibility and budgets | In progress | Fresh firmware/regression baseline; bounded content-key/Browse-request helpers and synthetic native JPEG decode/downsampling implemented. Full metadata, fetch/format coverage, storage migration and device/runtime budgets remain unproven. |
 | P2: backend interface with unchanged MA behaviour | Pending | Shared contract, existing MA adapter, shared artwork/context routing and MA regression evidence. |
 | P3: native Sonos read paths | Pending | Bounded discovery, household/topology/output identity, content browsing, artwork, events and fresh state. |
 | P4: native Sonos controls | Pending | Ordered queue replacement, pause/resume, speaker/group volume, stale-action rejection and uncertain-write tests. |
@@ -38,7 +40,7 @@ still missing. Do not mark the first implementation step done because P0 is done
 ### P1 checklist
 
 - [x] Review pinned Sonora protocol behaviour and licensing; record the proposed scope.
-- [ ] Capture fresh existing-firmware build/test evidence before refactoring.
+- [x] Capture fresh existing-firmware build/test evidence before refactoring.
 - [ ] Record baseline image size and establish heap/PSRAM/stack/socket budgets;
   identify measurements that require separately approved hardware access.
 - [ ] Prove supported native identities and required URI/DIDL metadata with
@@ -254,6 +256,110 @@ additional browser/hardware checks were not run instead of claiming coverage.
 | Record | Evidence | Remaining work |
 |---|---|---|
 | Initial tracking record | Architecture/source review complete; firmware baseline pinned above. This change only stores documentation. | P1-P6 pending. No new firmware tests, physical Sonos checks or resource measurements claimed. |
+| NS1: first offline feasibility implementation | Commit containing this record (`feat: add offline native Sonos feasibility core`); baseline `f3b6b52`. New `components/sonos_client` production helpers, sanitizer fixtures and full regression results below. | P1 remains in progress; P2-P6 remain pending. No runtime native backend, profile migration, playback or approved hardware observations. |
+
+### NS1: implemented versus remaining
+
+Implemented production code, compiled for ESP32-S3 but not called by the running
+application:
+
+- Household/source-scoped canonical media lookup keys for Favorites, saved
+  playlists and local-library object IDs, with round-trip decoding, UTF-8/length
+  checks, strict percent encoding and cross-source rejection. These are lookup
+  references, **not validated playback URIs or proof of media availability**.
+- Read-only ContentDirectory Browse SOAP-body generation, XML-escaped object
+  IDs, 1-24-item pages and bounded offsets; metadata requests require offset
+  0/count 1. No request is sent.
+- Native baseline JPEG header inspection and production TJpgDec decoding with
+  MCU-level nearest-neighbor downsampling. Input is bounded to 256 KiB,
+  headers to 16 KiB, dimensions to 1536x1536; output is at most 192x192 in
+  LVGL RGB888 layout. It uses no full-size decoded RGB image.
+- Address/undefined sanitizer tests compile the actual native production sources
+  **and** LVGL's actual TJpgDec C source. `make test` includes the native runner.
+  Additional JPEGs are synthetic derivatives of the existing quadrant fixture.
+
+The existing MA implementation, App/model, parent/child frontend, volume/debounce,
+MA artwork pipeline, config schema/records, partitions, secrets and signed
+updater are untouched. No native selector or incomplete setup controls are
+exposed. The new core creates no task, performs no I/O and consumes no sockets.
+
+Remaining before claiming native media/artwork feasibility: SOAP/DIDL response
+parsing; URI/resource/account metadata validation and stale-ID binding;
+representative Sonos/provider image formats and safe origin-restricted fetching;
+parent JPEG response handling and actual native-cover LVGL integration; resource
+and timing evidence on an explicitly approved device. PNG/WebP/progressive or
+arithmetic JPEG and unsupported large headers currently fail explicitly, not
+silently convert.
+
+**Decoder finding:** LVGL 9.2.2 configures `JD_USE_SCALE=0`. Passing a scaling
+argument to TJpgDec would fail. NS1 instead samples MCU output while decoding
+the entire bounded source; this proves bounded pixel storage but **not**
+ESP32 latency, scheduler responsiveness or image-quality parity. No managed
+component, decoder configuration or MA behaviour was changed.
+
+### NS1 validation and resource evidence
+
+Commands used the existing pinned ESP-IDF 5.4.2 environment. All inputs were local
+source or synthetic fixtures; there were no household probes, speaker commands,
+serial opens or flashing.
+
+| Check | Actual result |
+|---|---|
+| Before production edits: `make test`, then `idf.py size` | Passed existing MA controller/protocol, MA transport (including real 60-second timeout/no replay), parent core/storage/web, real LVGL interactions/rotation, installer JS and 27 Python tests. |
+| `python3 tests/sonos_run.py` | Passed ASan/UBSan native production-core checks: canonical/scoped identities, Unicode, invalid encodings, XML escaping/pagination; baseline JPEG sampling including odd edges and non-JFIF headers; truncated/corrupt, oversized, progressive-marker, precision, dimension and header-budget rejection. |
+| After component discovery: `idf.py reconfigure`, `make test`, `idf.py size` | Passed all unchanged-feature checks, new native runner and all 27 Python tests. Both new C++ sources built into the ESP32 `libsonos_client.a`. |
+| `python3 tests/parent_layout.py` | Passed offline Chrome layouts at 320, 390, 640, 1024 and 1440px. |
+| `python3 tests/installer_layout.py` | Passed offline Chrome layouts at the same five widths. |
+| Final `idf.py build`, native runner and `git diff --check` | Passed. Existing host cJSON emits macOS deprecation warnings; no failing checks or new native compiler warnings observed. |
+
+| Static build measurement | Baseline `f3b6b52` | NS1 inactive core |
+|---|---:|---:|
+| Application `.bin` bytes | 2,122,928 | 2,122,880 |
+| IDF reported image sections, bytes | 2,122,812 | 2,122,756 |
+| Flash code bytes | 1,120,290 | 1,120,218 |
+| Flash data bytes | 880,084 | 880,100 |
+| DIRAM used / available section bytes | 130,859 / 341,760 | 130,859 / 341,760 |
+| IRAM used / available section bytes | 16,383 / 16,384 | 16,383 / 16,384 |
+| Free bytes in one 6,291,456-byte OTA slot | 4,168,528 | 4,168,576 |
+
+These are static linker reports, **not runtime free-heap/PSRAM measurements**.
+The inactive native archive is on the link line, but no native functions are
+referenced by the application, so the linker does not retain them. The tiny
+image difference is not a native-backend size saving or proof a complete dual
+backend fits. Cross-compiled native object text totals are 7,919 bytes
+(`content.cpp.obj`) and 4,885 bytes (`artwork.cpp.obj`), zero static data/BSS;
+these are object totals, not a fully linked feature-size prediction.
+
+| Synthetic JPEG | Compressed bytes | Output / pixel bytes | Final measured host decode, ASan/UBSan |
+|---|---:|---|---:|
+| Existing 160x160 baseline | 1,300 | 160x160 / 76,800 | 3,780 us |
+| Derived 1536x1536 baseline | 54,045 | 192x192 / 110,592 | 107,593 us |
+| Derived 769x385 baseline | 10,308 | 97x49 / 14,259 | 14,896 us |
+
+Host timings vary and are **not ESP32 timings or a deadline guarantee**. The
+explicit maximum compressed/pixel/work-pool storage is
+262,144 + 110,592 + 4,096 = 376,832 bytes before decoder/string/allocation
+overhead, retained caller buffers or any future HTTP/cache duplication. A
+1536x1536 RGB image would otherwise require 7,077,888 pixel bytes.
+
+P1 budget findings/open gates:
+
+- The existing 12-socket configuration is unchanged; NS1 uses none. Future
+  GENA, parent requests, HTTP/image work, DNS and OTA peaks still need a budget.
+- Source bounds and 4 KiB decode work pool are implemented, but actual internal
+  heap/largest block, PSRAM, task-stack high-water marks and display
+  responsiveness require separately approved hardware. Static section
+  headroom does not replace these observations.
+- NVS remains 196,608 bytes and each saved JSON payload may reach 49,152 bytes.
+  Four retained old/new slots alone would require
+  `4 * (49,152 + 16) = 196,672` bytes, already exceeding the partition before
+  selectors, other records and NVS page/entry overhead. Therefore two full
+  worst-case shelves plus rollback records cannot be assumed to fit. Aggregate
+  budgets, actual migration/capacity tests and explicit NVS-full handling remain
+  required; NS1 does not alter or delete any records.
+- One firmware remains the preferred architecture, but the complete
+  one-image/resource decision is not proven. Do not start P2 or native control
+  on the basis of inactive-helper linker sizes or synthetic covers alone.
 
 ## Reference and licence boundary
 
