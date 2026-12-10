@@ -247,6 +247,13 @@ This is not yet a claim of unattended appliance readiness. Check the
 and use only deliberately selected test speakers. Automated tests use synthetic
 data and do not control household speakers.
 
+## Native Sonos development tracking
+
+The proposed second backend is **planned, not implemented**. Its
+[architecture, phase-by-phase progress and non-regression checklist](docs/native-sonos-plan.md)
+record what already exists, what is missing and the evidence required before
+marking a phase complete. Existing Music Assistant behaviour must remain intact.
+
 ## Project layout
 
 | Directory | Contents |

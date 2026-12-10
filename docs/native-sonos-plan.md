@@ -1,0 +1,283 @@
+# Native Sonos: architecture and implementation tracker
+
+## Current status
+
+**Planning complete; native Sonos implementation not started.** Saving this
+document does not approve firmware changes, device flashing or speaker commands.
+
+- Existing implementation baseline:
+  [`07ca1439f2886274711ae2333d749fb001dc7cf3`](https://github.com/HappyTobi/SonoKids/tree/07ca1439f2886274711ae2333d749fb001dc7cf3).
+- Isolated development branch: `sonos-backend-plan`.
+- Sonora research reference:
+  [`2b5a95f043b1f24c2956f047b3bdfb1f88f58abc`](https://github.com/Bretteroo/Sonora/tree/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc).
+- Initial record: 2026-12-10. No native build, resource measurement or live
+  Sonos compatibility result exists yet.
+
+This is the repository's source of truth for this workstream. Keep architecture,
+progress and evidence together here rather than relying on conversation history.
+
+## Progress
+
+`Pending` means not implemented; `In progress` is not completion; `Blocked`
+requires a reason; `Done` requires the evidence described below.
+
+| Phase | Status | Completed / still missing |
+|---|---|---|
+| P0: architecture and reference research | Done | Isolated worktree, pinned source review, component boundaries, risks and proposed acceptance gates documented. No application changes. |
+| P1: feasibility and budgets | Pending | Native artwork/metadata fixtures, storage migration budget, linked-size/RAM/socket measurements and supported-device evidence. |
+| P2: backend interface with unchanged MA behaviour | Pending | Shared contract, existing MA adapter, shared artwork/context routing and MA regression evidence. |
+| P3: native Sonos read paths | Pending | Bounded discovery, household/topology/output identity, content browsing, artwork, events and fresh state. |
+| P4: native Sonos controls | Pending | Ordered queue replacement, pause/resume, speaker/group volume, stale-action rejection and uncertain-write tests. |
+| P5: parent selection and configuration migration | Pending | Separate backend profiles/shelves, parent-only selector, capability labels, atomic migration and safe restart. |
+| P6: integration and release acceptance | Pending | Full MA regressions, measured resources, approved Sonos hardware/media checks, idle OTA and rollback acceptance. |
+
+**First implementation step:** P1. Only its protocol/licence research input is
+complete; artwork feasibility, storage safety and resource measurements are
+still missing. Do not mark the first implementation step done because P0 is done.
+
+### P1 checklist
+
+- [x] Review pinned Sonora protocol behaviour and licensing; record the proposed scope.
+- [ ] Capture fresh existing-firmware build/test evidence before refactoring.
+- [ ] Record baseline image size and establish heap/PSRAM/stack/socket budgets;
+  identify measurements that require separately approved hardware access.
+- [ ] Prove supported native identities and required URI/DIDL metadata with
+  bounded, synthetic fixtures.
+- [ ] Prove representative native cover fetch/decode/scale compatibility within
+  explicit compressed-size, pixel, memory and timing limits.
+- [ ] Budget both profiles and retained rollback records; prove atomic migration
+  and explicit NVS-full handling without deleting existing configuration.
+- [ ] Record the evidence-based one-image decision and unresolved compatibility
+  gates before moving to P2.
+
+## Non-regression contract
+
+Native Sonos is additive. Do not remove or weaken the working MA path to make the
+new backend fit. A regression in an existing feature blocks completion of the
+affected phase and release, even if the native demo works.
+
+| Existing behaviour to preserve | Required evidence when affected |
+|---|---|
+| MA connection, TLS verification, catalogue browsing/search and canonical media validation | Existing MA/parent tests plus focused adapter/context tests |
+| Exactly one selected existing speaker or group; cover tap replaces its queue and starts in order | MA control tests, including disconnects and uncertain acknowledgements |
+| Parent add/remove/rename/reorder workflow, group membership and settings | Parent core/web tests and responsive browser checks |
+| Child cover shelf/player, play/pause, touch/orientation, artwork and supported accented/Cyrillic glyphs | Real LVGL rendering/interaction tests; board observations separately where needed |
+| Parent cap, child-volume mapping, delayed slider and immediate +/- behaviour | Existing volume/debounce/target-binding tests |
+| Saved Wi-Fi/MA secrets, custom titles, tiles and output; atomic saves and older-firmware rollback records | Migration, interrupted-write, corruption and NVS-full tests |
+| Signed OTA, board/project/version/hash/size checks, known-idle requirement, update switch and rollback | Update-policy/signature tests and separately approved hardware acceptance |
+| Factory/application image distinction, browser installer safety and release packaging | Existing packaging/installer tests and responsive installer checks |
+
+Do not silently remove tests, loosen assertions, bypass certificates/signatures,
+replay uncertain writes or erase settings to obtain a passing result. Host tests
+do not establish physical display, speaker or OTA compatibility.
+
+## Architecture
+
+Recommend **one firmware with two adapters and exactly one active backend**.
+Only the selected adapter creates workers/connections. Backend selection belongs
+in the parent webpage, never on the child display.
+
+```mermaid
+flowchart TD
+    Child["Child display: existing shelf and controls"] --> App
+    Parent["Parent webpage: existing curation workflow"] --> App
+    App["Application and shared mutation/context policy"] --> Backend
+    Backend{"One active backend"} --> MA["Existing Music Assistant adapter"]
+    Backend --> Sonos["Independent native Sonos adapter"]
+    MA --> MAServer["Music Assistant server"]
+    MAServer --> Output["Selected speaker or existing group"]
+    Sonos --> NativeOutput["Selected Sonos speaker/group coordinator"]
+    App --> Storage["Versioned, backend-scoped configuration"]
+    Child --> Artwork["Validated shared artwork service"]
+    Parent --> Artwork
+    Artwork --> Backend
+    App --> OTA["Existing signed updater: fresh active-backend state"]
+```
+
+The display remains a remote, not an audio decoder/streamer. No Sonora server or
+other new production backend is required. Native Sonos controls Sonos outputs;
+MA remains the route for non-Sonos outputs such as HomePods.
+
+One image keeps the installer, update identity and UI shared. Separate images
+are a fallback only after measurement: today's signed manifest has no backend
+variant identity. Two filenames alone cannot safely select compatible updates.
+Do not change partitions or updater identity merely to avoid this decision.
+
+## Native v1 scope
+
+Preserve the same add/remove/rename/reorder interaction, while honestly describing
+each backend's catalogue. Proposed native sources are validated queueable Sonos
+Favorites, saved Sonos playlists and Sonos-indexed local tracks/albums/playlists.
+
+Favorites may also be stations, pinned shortcuts or unsupported objects. Validate
+type and queueable metadata before curation and before the first destructive
+playback write. Do not label every Favorite a playlist.
+
+Full provider-wide Spotify/other service search, provider login/token extraction,
+group creation/editing, live radio and unsupported audiobook objects are outside
+v1. A children's story represented as a supported track/album/playlist remains
+eligible. Sonora's SMAPI/provider work shows search is possible, not that it comes
+free with local ContentDirectory browsing.
+
+Use bounded native pagination. Page-local filtering must not masquerade as
+whole-library/provider search. Linked-service Favorites require compatible
+speaker-side accounts/metadata and approved hardware verification; a plain
+Spotify URL is not sufficient.
+
+## Component boundaries
+
+| Component | Planned responsibility |
+|---|---|
+| New `components/backend/include/sonokids/backend.hpp` | Narrow configure/lifecycle, status, outputs, browse, validation, playback and volume contract; capabilities and backend-context identity |
+| `components/ma_client/` | Adapt existing MA implementation without rewriting its JSON wire/controller policies |
+| New `components/sonos_client/` | Portable SOAP/XML/DIDL/topology/content/controller core, with separate ESP-IDF HTTP/UDP/GENA transport and injected offline test transport/clock |
+| `main/main.cpp` and common model | Own one active adapter; preserve application-wide mutation/OTA locking; route status and validation through the active backend |
+| `components/artwork/`, parent and UI artwork callers | Replace MA-only URL/Bearer assumptions with scoped backend resolution and shared bounded decoding/cache handling |
+| `components/parent/` and its web frontend | Parent-only backend/source selection, honest capabilities, scoped validation/storage; preserve shelf editing |
+| `components/ui/ui.cpp` | Preserve child UX; bind queued controls/artwork to backend instance, selected output and configuration epoch |
+| Existing tests, installer and docs | Keep MA/update/installation regressions and add focused native fixtures and measured acceptance records |
+
+Do not force SOAP and MA JSON through one wire abstraction. Artwork currently
+bypasses the application boundary in parent/UI callers, and OTA callbacks read
+MA status directly: both couplings must be addressed, not just playback methods.
+
+## Identity, storage and switching
+
+Keep child-facing tile IDs opaque. Canonical media identity must include backend,
+backend instance/household, source kind and stable media object identity. Room
+names, IP addresses and transient group IDs are not canonical media identity.
+Never convert MA URIs into Sonos URIs by string substitution.
+
+Resolve current native URI and required DIDL/resource metadata before playback.
+Removed/reassigned Favorites must require parent repair before clearing a queue,
+not accidentally play another item. Store compact bounded references, not service
+tokens, arbitrary full DIDL documents or expiring stream URLs per tile.
+
+Proposed next schema: separate MA/Sonos profiles/shelves and common device/update
+settings. Migrate existing configurations to MA by default without changing tile
+IDs, titles, output, credentials or Wi-Fi. Save new versioned two-slot records
+without overwriting older firmware's rollback records. Corruption/capacity errors
+must be explicit; never silently truncate or delete old records to make room.
+
+For initial switching, save atomically, send the HTTP response, then perform a
+controlled restart with only the chosen adapter. Reject switches during OTA or
+in-flight mutations. Invalidate commands, browse authorizations, artwork and
+status by backend instance/output/configuration generation. Missing configuration
+means setup-required, not silent fallback to MA.
+
+Switching itself sends no Play/Stop/volume commands. Tell the parent that music
+on the old output is not automatically stopped. Revalidate restored output/group
+identity and require parent confirmation after material membership changes.
+
+## Native command and state rules
+
+Preflight supported media, metadata, current source, household, output and group
+coordinator before destructive writes. Reject detected target/topology changes;
+never silently redirect a child's pending action to another room.
+
+Queue replacement is a serialized, non-atomic sequence: clear, enqueue URI/DIDL,
+select the coordinator queue, verify takeover, establish NORMAL/in-order mode and
+first-track position, play, then read actual state. Exact ordering and container
+capabilities need device validation; Sonora's implementation is not an atomic API.
+
+Stop on the first failure/uncertain write and expose partial/unknown queue state.
+Never automatically re-clear, re-add or replay any possibly delivered mutation,
+or promise restoration of the previous queue. Fault tests must cover every write
+stage, including disconnect-after-delivery and concurrent external changes.
+
+Pause/resume and volume must target the verified selected transport. Preserve
+child mapping, parent cap, slider delay and mutation guard. Group volume uses
+verified native group semantics and relative-volume snapshot support, without
+silently falling back to per-member writes. A group scalar cap does not guarantee
+that each room stays below that numeric volume.
+
+Known idle requires fresh coherent real-source/coordinator state, stable topology
+and no pending/uncertain mutation. Empty Q:0 does not prove TV/line-in/radio idle.
+Unknown, stale, offline or paused state must not be relabelled idle for OTA.
+
+Use GENA events with bounded recovery reads. Subscription renewal failures,
+sequence gaps and lost events invalidate idle until reconciled. Callbacks must
+not wait behind a parent handler blocked on SOAP: budget an independent receiver
+task or equivalent nonblocking arrangement with source/SID/sequence/payload checks.
+Do not broadly bypass parent API Origin/header checks to accept native events.
+
+## Feasibility and release gates
+
+- **Artwork:** today's decoder expects baseline JFIF JPEG <=192px and <=64 KiB.
+  MA supplies that transformation. Sonora uses Pillow and can emit progressive
+  JPEG; no universal Sonos resize endpoint was verified. Prove bounded native
+  fetch/decode/scale with representative covers; placeholder-only is not parity.
+  Keep RAM caches evictable, restrict origins/redirects and never leak MA tokens
+  to native/external hosts or create an arbitrary URL proxy.
+- **Resources:** each OTA slot is 6,291,456 bytes (6 MiB), not a combined 12 MiB.
+  Hardware has 8 MiB PSRAM; configured socket limit is 12. Measure linked image,
+  internal heap/largest block, PSRAM, task high-water marks, peak sockets, XML/
+  artwork latency and display responsiveness with one active adapter.
+- **Persistence:** NVS is 192 KiB; the saved-payload bound is 48 KiB. Two shelves
+  plus retained two-slot legacy/new records may not fit. Establish aggregate
+  encoded-size limits and interrupted/NVS-full migration evidence first.
+- **Protocol/input handling:** bound discovery, XML depth/text, DIDL, page sizes,
+  responses and deadlines. Reject malformed, truncated and oversized data
+  explicitly; disable DTD/external entity expansion. No broad subnet sweeping or
+  certificate-verification bypasses.
+- **Compatibility:** offline fixtures cannot establish model/firmware/account
+  support. Use explicitly approved devices, outputs and media for later discovery,
+  audible commands, group volume, event recovery, artwork and OTA/rollback checks.
+
+## Evidence and update procedure
+
+Before a future implementation session, read this document and select the first
+unfinished phase. Keep changes incremental and update its status, remaining work
+and evidence in the same commit as the implementation. Do not start native
+control work by skipping the unchanged-MA acceptance gate in P2.
+
+For each completed unit, record the implementation commit, affected behaviour,
+exact commands/results, fixture coverage, remaining limitations and whether
+hardware was actually exercised. Mark hardware-dependent acceptance pending
+until approved observations exist. A passing build alone is not feature parity.
+
+Existing validation entry points, from an activated pinned IDF environment:
+
+```sh
+make test
+idf.py size
+python3 tests/parent_layout.py
+python3 tests/installer_layout.py
+```
+
+`make test` builds and runs `tools/test.py`: MA/parent/real-LVGL runners, installer
+JavaScript and Python unittest discovery. Browser layout checks additionally need
+Chrome/Chromium. Start with focused tests while implementing, then run the full
+existing checks for backend integration/release acceptance. Record which
+additional browser/hardware checks were not run instead of claiming coverage.
+
+| Record | Evidence | Remaining work |
+|---|---|---|
+| Initial tracking record | Architecture/source review complete; firmware baseline pinned above. This change only stores documentation. | P1-P6 pending. No new firmware tests, physical Sonos checks or resource measurements claimed. |
+
+## Reference and licence boundary
+
+Sonora is Python/FastAPI plus a React frontend, not an ESP32 SDK or required
+production dependency. It declares AGPL-3.0-only, with additional third-party
+notices. Use independent C++ protocol implementation; do not copy/translate its
+modules/assets into Apache-2.0 firmware and assume attribution is sufficient.
+Any proposed source reuse needs compatible permissions/licence review first.
+
+Pinned evidence:
+
+- [Runtime/licence](https://github.com/Bretteroo/Sonora/blob/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc/app/pyproject.toml#L1-L13),
+  [licence text](https://github.com/Bretteroo/Sonora/blob/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc/LICENSE)
+  and [third-party notices](https://github.com/Bretteroo/Sonora/blob/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc/THIRD-PARTY-NOTICES.md).
+- [SOAP transport](https://github.com/Bretteroo/Sonora/blob/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc/app/backend/sonos/soap.py#L188-L234),
+  [coordinator routing](https://github.com/Bretteroo/Sonora/blob/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc/app/backend/sonos/controller.py#L4466-L4508)
+  and [group volume](https://github.com/Bretteroo/Sonora/blob/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc/app/backend/sonos/controller.py#L4679-L4754).
+- [Insert versus replace](https://github.com/Bretteroo/Sonora/blob/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc/app/backend/sonos/controller.py#L5958-L6021),
+  [content roots](https://github.com/Bretteroo/Sonora/blob/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc/app/backend/sonos/const.py#L133-L155)
+  and [paged browsing/local search](https://github.com/Bretteroo/Sonora/blob/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc/app/backend/sonos/content.py#L60-L169).
+- [Separate provider search](https://github.com/Bretteroo/Sonora/blob/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc/app/backend/sonos/smapi.py#L759-L789)
+  and [artwork processing](https://github.com/Bretteroo/Sonora/blob/2b5a95f043b1f24c2956f047b3bdfb1f88f58abc/app/backend/sonos/artcache.py#L392-L416).
+- Existing SonoKids [model](../components/model/include/sonokids/model.hpp),
+  [application](../main/main.cpp), [MA artwork fetcher](../components/artwork/artwork.cpp),
+  [JPEG bounds](../components/artwork/jpeg.cpp),
+  [storage](../components/parent/storage.cpp), [partitions](../partitions.csv)
+  and [update policy](../components/update/update_policy.cpp).
