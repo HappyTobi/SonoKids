@@ -37,6 +37,10 @@
     <section>
       <h2>Connection &amp; settings</h2>
       <form id="configForm">
+        <fieldset id="backendSettings"><legend>Music backend</legend>
+          <label>Play music through <select id="backend"><option value="music_assistant">Music Assistant</option></select></label>
+          <p id="backendHint" class="hint">Switching keeps each backend’s output and music shelf; the child screen shows only the active one. Switching saves immediately.</p>
+        </fieldset>
         <div class="columns">
           <fieldset><legend>Wi-Fi</legend>
             <button type="button" id="scanWifi" class="secondary">Scan Wi-Fi networks</button>
@@ -48,7 +52,7 @@
             <label>Password <input id="wifiPassword" type="password" maxlength="64" autocomplete="off" disabled></label>
             <p id="wifiSecret" class="hint"></p>
           </fieldset>
-          <fieldset><legend>Music Assistant</legend>
+          <fieldset id="maSettings"><legend>Music Assistant</legend>
             <label>Server URL <input id="maUrl" type="url" placeholder="https://music.local:8095" maxlength="512"></label>
             <p class="hint">Prefer HTTPS/WSS. HTTP/WS exposes the MA token on the network and is for an explicitly trusted private LAN only. TLS verification is never disabled.</p>
             <label class="check"><input id="replaceToken" type="checkbox"> Replace access token (empty clears it)</label>
@@ -57,6 +61,13 @@
             <label class="check"><input id="replaceCa" type="checkbox"> Replace custom CA (empty uses public roots)</label>
             <label>PEM CA certificate <textarea id="maCa" maxlength="8192" rows="3" spellcheck="false" disabled></textarea></label>
             <p id="caSecret" class="hint"></p>
+          </fieldset>
+          <fieldset id="sonosSettings" hidden><legend>Sonos</legend>
+            <label>Speaker address <input id="sonosHost" maxlength="253" placeholder="192.168.1.20" autocomplete="off"></label>
+            <p class="hint">The IP address of any Sonos speaker in your home. Sonokids talks to your speakers directly on the local network; no Sonos account is needed.</p>
+            <button type="button" id="findSpeakers" class="secondary">Find speakers</button>
+            <label>Speakers found <select id="speakerList"><option value="">Search the network to list speakers</option></select></label>
+            <p id="discoverStatus" class="hint" role="status"></p>
           </fieldset>
         </div>
         <fieldset><legend>Exactly one speaker or group</legend>
@@ -99,7 +110,7 @@
     </section>
     <section>
       <h2>Find a new favourite</h2>
-      <p>Enter a name to search Music Assistant and its connected provider catalogues, including Spotify when configured there. Leave search empty to browse your saved library.</p>
+      <p id="browseIntro">Enter a name to search Music Assistant and its connected provider catalogues, including Spotify when configured there. Leave search empty to browse your saved library.</p>
       <form id="browseForm" class="controls browse-form">
         <label>Kind <select id="mediaType"><option value="album">Albums</option><option value="playlist">Playlists</option><option value="track">Tracks</option></select></label>
         <label>Search <input id="search" type="search" maxlength="160" placeholder="Name or artist"></label><button>Browse</button>

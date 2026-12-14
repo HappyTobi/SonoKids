@@ -225,8 +225,131 @@ async function check(failStartup) {
   assert(!calls.some(call => call.path === '/api/action'));
 }
 
+async function checkBackends() {
+  const nodes = new Map();
+  function node(tagName = 'DIV') {
+    return {
+      tagName, value: '', checked: false, disabled: false, textContent: '', children: [], placeholder: '',
+      listeners: {}, classList: { add() {}, remove() {} },
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = items; },
+      setAttribute() {}, remove() {},
+      addEventListener(event, callback) { this.listeners[event] = callback; }
+    };
+  }
+  for (const match of html.matchAll(/<(\w+)[^>]*\bid="([^"]+)"[^>]*>/g)) {
+    const element = node(match[1].toUpperCase());
+    element.hidden = /\bhidden\b/.test(match[0]);
+    nodes.set(match[2], element);
+  }
+  const ma = { id: 'music_assistant', name: 'Music Assistant', discovery: false, tiles: 1, has_output: true,
+    sources: [{ id: 'album', label: 'Albums', searchable: true }, { id: 'playlist', label: 'Playlists', searchable: true },
+      { id: 'track', label: 'Tracks', searchable: true }] };
+  const sonos = { id: 'sonos', name: 'Sonos', discovery: true, tiles: 0, has_output: false,
+    sources: [{ id: 'favorites', label: 'Sonos favourites', searchable: false },
+      { id: 'album', label: 'Library albums', searchable: true }] };
+  const profiles = {
+    music_assistant: { output_id: 'ma-out', tiles: [{ id: 'one', title: 'MA music', uri: 'library://1', media_type: 'album' }] },
+    sonos: { output_id: '', tiles: [] }
+  };
+  const config = {
+    wifi_ssid: 'Synthetic LAN', ma_url: 'http://ma.invalid:8095', auto_update: false, release_repo: '',
+    display_rotation: 0, max_volume: 30, display_brightness: 100, has_wifi_password: false, has_ma_token: true,
+    has_ma_ca: false, backend: 'music_assistant', sonos_host: '', backends: [ma, sonos],
+    output_id: 'ma-out', tiles: profiles.music_assistant.tiles
+  };
+  const posts = [];
+  const context = {
+    document: { hidden: false, body: node('BODY'), getElementById: id => {
+      assert(nodes.has(id), `Missing DOM node ${id}`); return nodes.get(id);
+    }, createElement: node },
+    Option: function(text, value) { return { text, value }; },
+    setInterval() { return 1; }, clearInterval() {},
+    async fetch(path, options) {
+      let data;
+      const body = options.body ? JSON.parse(options.body) : undefined;
+      if (body) posts.push({ path, body });
+      if (path === '/api/config') {
+        if (body && body.backend && body.backend !== config.backend) {
+          assert.deepEqual(Object.keys(body), ['backend']); // A switch is never mixed with other changes.
+          profiles[config.backend] = { output_id: config.output_id, tiles: config.tiles };
+          config.backend = body.backend;
+          Object.assign(config, profiles[body.backend]);
+        } else if (body) Object.assign(config, body);
+        data = { ...config, backends: config.backends.map(item => ({ ...item })) };
+      } else if (path === '/api/status') {
+        data = { connected: false, error: '', service: config.backend === 'sonos' ? 'Sonos' : 'Music Assistant' };
+      } else if (path === '/api/logs') {
+        data = { uptime_ms: 1, entries: [] };
+      } else if (path === '/api/discover') {
+        assert.deepEqual(body, { backend: 'sonos' });
+        data = { hosts: ['192.168.1.20', '192.168.1.21'] };
+      } else if (path === '/api/browse') {
+        assert.equal(body.type, 'favorites');
+        assert.equal(body.search, '');
+        data = { items: [], has_more: false };
+      } else assert.fail(`Unexpected endpoint: ${path}`);
+      return { ok: true, json: async () => data };
+    }
+  };
+  vm.runInNewContext(source, context);
+  const flush = async () => { for (let i = 0; i < 6; ++i) await new Promise(resolve => setImmediate(resolve)); };
+  await flush();
+  assert.equal(nodes.get('backend').value, 'music_assistant');
+  assert.equal(nodes.get('backend').disabled, false);
+  assert.equal(nodes.get('maSettings').hidden, false);
+  assert.equal(nodes.get('sonosSettings').hidden, true);
+  assert.deepEqual(nodes.get('mediaType').children.map(option => option.value), ['album', 'playlist', 'track']);
+  assert.match(nodes.get('status').textContent, /^Music Assistant disconnected/);
+  // Switching posts only the backend and loads the Sonos profile, fields and sources.
+  nodes.get('backend').value = 'sonos';
+  nodes.get('backend').listeners.change();
+  await flush();
+  assert.deepEqual(posts.at(-1), { path: '/api/config', body: { backend: 'sonos' } });
+  assert.equal(nodes.get('maSettings').hidden, true);
+  assert.equal(nodes.get('sonosSettings').hidden, false);
+  assert.equal(nodes.get('curated').children.length, 0);
+  assert.equal(nodes.get('output').value, '');
+  assert.match(nodes.get('backend').children.find(option => option.value === 'music_assistant').text, /1 saved shelf items/);
+  assert.deepEqual(nodes.get('mediaType').children.map(option => option.value), ['favorites', 'album']);
+  assert.equal(nodes.get('mediaType').value, 'album'); // The kind carries over when the backend has it.
+  assert.equal(nodes.get('search').disabled, false);
+  assert.match(nodes.get('status').textContent, /^Sonos disconnected/);
+  assert.match(nodes.get('browseIntro').textContent, /Sonos favourites/);
+  nodes.get('search').value = 'typed';
+  nodes.get('mediaType').value = 'favorites';
+  nodes.get('mediaType').listeners.change();
+  assert.equal(nodes.get('search').disabled, true); // Favourites are browse-only.
+  assert.equal(nodes.get('search').value, '');
+  nodes.get('findSpeakers').listeners.click();
+  await flush();
+  assert.equal(nodes.get('speakerList').children.length, 3);
+  assert.match(nodes.get('discoverStatus').textContent, /2 speakers found/);
+  nodes.get('speakerList').value = '192.168.1.21';
+  nodes.get('speakerList').listeners.change();
+  assert.equal(nodes.get('sonosHost').value, '192.168.1.21');
+  nodes.get('configForm').listeners.submit({ preventDefault() {} });
+  await flush();
+  assert.equal(posts.at(-1).body.sonos_host, '192.168.1.21');
+  assert.equal(config.sonos_host, '192.168.1.21');
+  nodes.get('browseForm').listeners.submit({ preventDefault() {} });
+  await flush();
+  assert.match(nodes.get('browseStatus').textContent, /radio stations and shortcuts are not supported/);
+  // Switching back restores the Music Assistant shelf and wording.
+  nodes.get('backend').value = 'music_assistant';
+  nodes.get('backend').listeners.change();
+  await flush();
+  assert.equal(nodes.get('curated').children.length, 1);
+  assert.equal(nodes.get('output').value, 'ma-out');
+  assert.equal(nodes.get('maSettings').hidden, false);
+  assert.equal(nodes.get('search').disabled, false);
+  assert(!posts.some(post => post.path === '/api/config' && 'backend' in post.body &&
+    ('tiles' in post.body || 'output_id' in post.body)));
+}
+
 (async () => {
   await check(false);
   await check(true);
-  console.log('parent web: direct startup, unauthenticated save/browse and visible startup errors passed');
+  await checkBackends();
+  console.log('parent web: direct startup, unauthenticated save/browse, backend switching and visible startup errors passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

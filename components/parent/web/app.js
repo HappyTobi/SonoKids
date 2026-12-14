@@ -5,6 +5,19 @@
   let poll = null, busy = false;
   const pageSize = 12;
   let wifiNetworks = [], statusRefreshing = false;
+  const maSources = [
+    { id: 'album', label: 'Albums', searchable: true },
+    { id: 'playlist', label: 'Playlists', searchable: true },
+    { id: 'track', label: 'Tracks', searchable: true }
+  ];
+  // Older firmware reports no backend list: it only supports Music Assistant.
+  const activeBackend = () => (config && config.backend) || 'music_assistant';
+  const isMusicAssistant = () => activeBackend() === 'music_assistant';
+  const backendInfo = () => (config && config.backends || []).find(item => item.id === activeBackend()) ||
+    { id: 'music_assistant', name: 'Music Assistant', sources: maSources, discovery: false };
+  const serviceName = () => backendInfo().name;
+  const selectedSource = () => backendInfo().sources.find(source => source.id === $('mediaType').value) ||
+    backendInfo().sources[0];
 
   function notice(text, error = false) {
     $('notice').textContent = text;
@@ -81,7 +94,8 @@
     config.tiles.forEach((tile, index) => {
       const actions = displayTile(tile, $('curated'), true);
       actions.append(button('Play', async () => {
-        notice('Starting playback… Music Assistant may take up to a minute to prepare a playlist or group.');
+        notice(isMusicAssistant() ? 'Starting playback… Music Assistant may take up to a minute to prepare a playlist or group.' :
+          `Starting playback on ${serviceName()}…`);
         await api('/api/action', { action: 'play', id: tile.id });
         await refreshStatus();
         notice('Playback command acknowledged.');
@@ -157,8 +171,34 @@
     $('members').textContent = player ? (members.length ? 'Members: ' + members.join(', ') : 'Single speaker') :
       $('output').value ? 'Saved output · refresh speakers & groups to see its members.' : 'No output selected';
   }
+  function renderBackend() {
+    const list = config.backends && config.backends.length ? config.backends :
+      [{ id: 'music_assistant', name: 'Music Assistant' }];
+    $('backend').replaceChildren(...list.map(item => new Option(item.name + (item.id === activeBackend() ? '' :
+      (item.tiles ? ` · ${item.tiles} saved shelf items` : '')), item.id)));
+    $('backend').value = activeBackend();
+    $('backend').disabled = list.length < 2;
+    $('maSettings').hidden = !isMusicAssistant();
+    $('sonosSettings').hidden = activeBackend() !== 'sonos';
+    $('sonosHost').value = config.sonos_host || '';
+    const previous = $('mediaType').value;
+    const sources = backendInfo().sources;
+    $('mediaType').replaceChildren(...sources.map(source => new Option(source.label, source.id)));
+    $('mediaType').value = sources.some(source => source.id === previous) ? previous : sources[0].id;
+    $('browseIntro').textContent = isMusicAssistant() ?
+      'Enter a name to search Music Assistant and its connected provider catalogues, including Spotify when configured there. Leave search empty to browse your saved library.' :
+      `Browse your ${serviceName()} favourites and playlists, or search the music library shared with your speakers. Radio stations and shortcuts cannot be added.`;
+    renderSource();
+  }
+  function renderSource() {
+    const searchable = selectedSource().searchable;
+    $('search').disabled = !searchable;
+    if (!searchable) $('search').value = '';
+    $('search').placeholder = searchable ? 'Name or artist' : 'Browse only';
+  }
   async function loadConfig() {
     config = await api('/api/config');
+    renderBackend();
     $('wifiSsid').value = config.wifi_ssid;
     $('maUrl').value = config.ma_url;
     $('autoUpdate').checked = config.auto_update;
@@ -191,7 +231,7 @@
     statusRefreshing = true;
     try {
       const status = await api('/api/status');
-      $('status').textContent = (status.connected ? (status.playing ? 'Playing' : status.paused ? 'Paused' : status.known_idle ? 'Ready · idle' : 'Connected · waiting for state') : 'Music Assistant disconnected') +
+      $('status').textContent = (status.connected ? (status.playing ? 'Playing' : status.paused ? 'Paused' : status.known_idle ? 'Ready · idle' : 'Connected · waiting for state') : (status.service || 'Music Assistant') + ' disconnected') +
         (status.mutation_pending ? ' · busy' : '') + (status.error ? ' · ' + status.error : '');
       $('updateStatus').textContent = [status.version, status.update].filter(Boolean).join(' · ');
       $('pause').disabled = !status.connected;
@@ -258,7 +298,10 @@
   }
   async function browse() {
     const search = $('search').value.trim();
-    $('browseStatus').textContent = search ? 'Searching Music Assistant and connected catalogues…' : 'Loading saved Music Assistant library…';
+    const source = selectedSource();
+    $('browseStatus').textContent = isMusicAssistant() ?
+      (search ? 'Searching Music Assistant and connected catalogues…' : 'Loading saved Music Assistant library…') :
+      (search ? `Searching the ${serviceName()} music library…` : `Loading ${source.label}…`);
     let data;
     try {
       data = await api('/api/browse', {
@@ -286,6 +329,12 @@
     $('previous').disabled = offset === 0;
     $('next').disabled = !hasMore;
     $('page').textContent = data.items.length ? (search ? 'Top matches' : `Page ${offset / pageSize + 1}`) : 'No results';
+    if (!isMusicAssistant()) {
+      $('browseStatus').textContent = data.items.length ? `Showing ${source.label}.` :
+        (search ? 'No matches in the music library. Try another name.' :
+          `Nothing here that can be added. ${serviceName()} radio stations and shortcuts are not supported.`);
+      return;
+    }
     $('browseStatus').textContent = search ?
       (data.items.length ? `${data.items.length} catalogue matches. Up to 12 are shown; refine the search for more.` :
         'No matches from Music Assistant’s connected catalogues. Try another name or check the provider in Music Assistant.') :
@@ -305,6 +354,7 @@
       if ($('replaceWifi').checked) candidate.wifi_password = $('wifiPassword').value;
       if ($('replaceToken').checked) candidate.ma_token = $('maToken').value;
       if ($('replaceCa').checked) candidate.ma_ca = $('maCa').value;
+      if (activeBackend() === 'sonos') candidate.sonos_host = $('sonosHost').value.trim();
       await api('/api/config', candidate);
       await loadConfig();
     }, 'Settings saved.');
@@ -313,6 +363,41 @@
     $(toggle).addEventListener('change', () => { $(field).disabled = !$(toggle).checked; if (!$(toggle).checked) $(field).value = ''; });
   }
   $('output').addEventListener('change', renderMembers);
+  $('backend').addEventListener('change', () => {
+    const target = $('backend').value;
+    if (target === activeBackend()) return;
+    run(async () => {
+      try {
+        // Sent on its own: the server keeps each backend's output and shelf separately.
+        await api('/api/config', { backend: target });
+      } finally {
+        players = [];
+        $('results').replaceChildren();
+        $('page').textContent = '';
+        $('browseStatus').textContent = '';
+        await loadConfig();
+      }
+      await refreshStatus();
+    }, 'Music backend switched. Its saved output and shelf are active on the child screen.');
+  });
+  $('mediaType').addEventListener('change', renderSource);
+  $('findSpeakers').addEventListener('click', () => run(async () => {
+    $('discoverStatus').textContent = 'Searching the local network for speakers…';
+    try {
+      const data = await api('/api/discover', { backend: activeBackend() });
+      $('speakerList').replaceChildren(new Option(data.hosts.length ? 'Choose a speaker' : 'No speakers found', ''),
+        ...data.hosts.map(host => new Option(host, host)));
+      $('discoverStatus').textContent = data.hosts.length ?
+        `${data.hosts.length} speakers found. Choose one, then save settings.` :
+        'No speakers answered. Check that Sonokids and your speakers share a network, or enter an address.';
+    } catch (error) {
+      $('discoverStatus').textContent = 'Search failed: ' + error.message;
+      throw error;
+    }
+  }));
+  $('speakerList').addEventListener('change', () => {
+    if ($('speakerList').value) $('sonosHost').value = $('speakerList').value;
+  });
   $('scanWifi').addEventListener('click', () => run(scanWifi));
   $('wifiNetworks').addEventListener('change', () => {
     const network = wifiNetworks.find(item => item.ssid === $('wifiNetworks').value);
@@ -327,7 +412,7 @@
     await api('/api/action', { action: 'test_connection' });
     await loadPlayers();
     await refreshStatus();
-  }, 'Saved Music Assistant connection succeeded.'));
+  }, `Saved ${serviceName()} connection succeeded.`));
   for (const action of ['pause', 'resume']) $(action).addEventListener('click', () => run(async () => {
     await api('/api/action', { action });
     await refreshStatus();

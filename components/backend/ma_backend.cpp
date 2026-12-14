@@ -58,7 +58,7 @@ private:
 BackendInfo music_assistant_info() {
     return {
         {"music_assistant", "Music Assistant",
-         {{"track", "Tracks", true}, {"album", "Albums", true}, {"playlist", "Playlists", true}}, false},
+         {{"album", "Albums", true}, {"playlist", "Playlists", true}, {"track", "Tracks", true}}, false},
         []() -> std::unique_ptr<Backend> { return std::make_unique<MusicAssistantBackend>(); },
         [](const Config& config) { return !config.ma_url.empty() && !config.ma_token.empty(); },
         [](const Config& a, const Config& b) {
