@@ -28,3 +28,11 @@ with tempfile.TemporaryDirectory(prefix="sonokids-native-") as directory:
                     str(ROOT / "tests/fixtures/sonos-cover-large.jpg"),
                     str(ROOT / "tests/fixtures/sonos-cover-odd.jpg")],
                    check=True, timeout=30)
+    subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-pthread",
+                    "-Wall", "-Wextra", "-Werror", *flags,
+                    "-I" + str(ROOT / "components/sonos_client/include"),
+                    str(ROOT / "components/sonos_client/xml.cpp"),
+                    str(ROOT / "components/sonos_client/control.cpp"),
+                    str(ROOT / "tests/sonos_control.cpp"),
+                    "-o", str(build / "control")], check=True)
+    subprocess.run([str(build / "control")], check=True, timeout=30)

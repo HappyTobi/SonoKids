@@ -2,7 +2,7 @@
 
 ## Current status
 
-**P1 in progress: offline native content/artwork primitives implemented.**
+**P1 in progress; offline output and playback-control core implemented (P3/P4 started).**
 Native Sonos is not yet a selectable or functional backend. Offline
 implementation has been authorized; device access, flashing and speaker commands
 have not. Existing application behaviour is unchanged.
@@ -28,8 +28,8 @@ requires a reason; `Done` requires the evidence described below.
 | P0: architecture and reference research | Done | Isolated worktree, pinned source review, component boundaries, risks and proposed acceptance gates documented. No application changes. |
 | P1: feasibility and budgets | In progress | Fresh firmware/regression baseline; bounded content-key/Browse-request helpers and synthetic native JPEG decode/downsampling implemented. Full metadata, fetch/format coverage, storage migration and device/runtime budgets remain unproven. |
 | P2: backend interface with unchanged MA behaviour | Pending | Shared contract, existing MA adapter, shared artwork/context routing and MA regression evidence. |
-| P3: native Sonos read paths | Pending | Bounded discovery, household/topology/output identity, content browsing, artwork, events and fresh state. |
-| P4: native Sonos controls | Pending | Ordered queue replacement, pause/resume, speaker/group volume, stale-action rejection and uncertain-write tests. |
+| P3: native Sonos read paths | In progress | Done offline (NS2): bounded topology parsing, room/existing-group output identities, seed-speaker topology reads with known-speaker fallback, polled transport/source/volume state with a freshness window. Missing: SSDP discovery, content browsing/DIDL parsing, artwork fetching, GENA events. |
+| P4: native Sonos controls | In progress | Done offline (NS2): ordered queue replacement with takeover check and NORMAL mode, pause/resume, room volume and snapshot-based group volume, changed-group rejection, unsafe-source rejection, single-flight mutations and per-stage fault/uncertain tests without replay. Missing: app wiring, child-volume mapping/stale-context binding (needs P2), real playable URI/DIDL from browsing, approved hardware validation. |
 | P5: parent selection and configuration migration | Pending | Separate backend profiles/shelves, parent-only selector, capability labels, atomic migration and safe restart. |
 | P6: integration and release acceptance | Pending | Full MA regressions, measured resources, approved Sonos hardware/media checks, idle OTA and rollback acceptance. |
 
@@ -104,6 +104,53 @@ One image keeps the installer, update identity and UI shared. Separate images
 are a fallback only after measurement: today's signed manifest has no backend
 variant identity. Two filenames alone cannot safely select compatible updates.
 Do not change partitions or updater identity merely to avoid this decision.
+
+### Interface and selection direction (2026-12-14)
+
+The shared on-device application must depend on backend contracts, not concrete
+MA/Sonos clients. Adding another implementation must not require backend-name
+branches in application services, parent shelf editing, child UI, artwork
+callers or OTA policy. Backend-specific protocols and credentials remain within
+the adapter and its configuration boundary.
+
+Use a small compile-time registry/factory of available adapters. Each entry
+provides a stable ID, display name, capabilities and construction/configuration
+hooks. The parent dropdown obtains its options from this registry; the
+application obtains the selected implementation through the factory. A future
+adapter still requires its own implementation, build/registry entry, connection
+setup and tests; this is not runtime plugin loading or a promise of zero changes
+anywhere in the repository.
+
+The shared contract covers these responsibilities, with final C++ signatures
+to be established during P2:
+
+| Contract area | Required backend-neutral behaviour |
+|---|---|
+| Lifecycle/setup | Validate backend-specific connection configuration, start/stop, test connection, identify the backend instance |
+| Capabilities | Describe available browse sources/search scope, supported media types and controls; report output-specific support where needed |
+| Media/output reads | List outputs and existing group membership, page supported media, resolve/validate canonical items |
+| Playback | Replace selected output queue and start in order, pause/resume, apply mapped volume; report explicit failed/uncertain outcomes |
+| State | Fresh normalized source/transport/volume state, pending mutations and fail-closed known-idle information |
+| Artwork | Resolve and fetch authorized backend-scoped artwork through the shared bounded artwork service, without exposing protocol details or credentials to callers |
+
+Keep the existing `App` boundary for parent/child callers. Application services
+retain shared curation, configuration persistence, child-volume policy,
+context/target cancellation and mutation/update locking. Backend adapters
+implement protocol-specific operations; shared signed-update and storage policy
+must not move into each adapter.
+
+In the parent webpage, use a dropdown labelled **Music backend**, initially
+offering only implementations that are actually usable. After native acceptance
+it will offer Music Assistant and Sonos. Keep the output selector, media browser,
+cover previews and add/remove/rename/reorder workflow in the same layout.
+Only connection setup, source labels and capability-driven controls vary.
+Unsupported search/control features must be clearly explained or disabled, not
+silently treated as supported. Child UI has no backend dropdown.
+
+Retain separate shelves/output selections and connection profiles per backend.
+Switching follows the atomic-save/context-invalidation/restart rules below;
+existing MA installations migrate with MA selected. The native feasibility core
+does not yet implement these interfaces or enable a selectable Sonos backend.
 
 ## Native v1 scope
 
@@ -257,6 +304,7 @@ additional browser/hardware checks were not run instead of claiming coverage.
 |---|---|---|
 | Initial tracking record | Architecture/source review complete; firmware baseline pinned above. This change only stores documentation. | P1-P6 pending. No new firmware tests, physical Sonos checks or resource measurements claimed. |
 | NS1: first offline feasibility implementation | Commit containing this record (`feat: add offline native Sonos feasibility core`); baseline `f3b6b52`. New `components/sonos_client` production helpers, sanitizer fixtures and full regression results below. | P1 remains in progress; P2-P6 remain pending. No runtime native backend, profile migration, playback or approved hardware observations. |
+| NS2: outputs and playback-control core | Commit containing this record (`feat: add native Sonos outputs and playback control core`); base `8ba34b2`. New `sonos_xml` (bounded XML/SOAP reader rejecting DTD/entities, depth >32, unknown entities, malformed nesting), `sonos_control` (topology, outputs, `Controller` with injected transport/clock) and ESP-IDF `HttpTransport` (single request, no retry/redirect/keep-alive, not-sent vs. uncertain classification). `tests/sonos_control.cpp` (ASan/UBSan, in `make test`) covers exact action order, SOAP fault/no-response/not-sent at every write stage with no replay, NumTracksAdded=0, failed queue takeover, regrouped room and changed group rejected before writes, unsafe URI schemes, room/group volume, stale/paused/transitioning/unreachable/uncertain never idle, concurrent action refused, seed fallback. `make test` passed all existing MA/parent/LVGL/installer/27 Python checks; `tests/parent_layout.py` and `tests/installer_layout.py` passed. ESP32 objects: xml 14,398 + control 39,280 + http 2,901 bytes text, no data/BSS; app image unchanged at 2,122,880 bytes because nothing calls them yet. | Not wired into App/UI/parent; no dropdown. No SSDP discovery, browsing/DIDL, artwork fetch, GENA events, child-volume mapping, profiles or migration. No live speaker was contacted; action ordering and group-volume semantics remain hardware gates. |
 
 ### NS1: implemented versus remaining
 
