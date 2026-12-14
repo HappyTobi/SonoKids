@@ -259,22 +259,27 @@ async function checkBackends() {
     output_id: 'ma-out', tiles: profiles.music_assistant.tiles
   };
   const posts = [];
+  const waits = [];
+  let restarting = false;
   const context = {
     document: { hidden: false, body: node('BODY'), getElementById: id => {
       assert(nodes.has(id), `Missing DOM node ${id}`); return nodes.get(id);
     }, createElement: node },
     Option: function(text, value) { return { text, value }; },
     setInterval() { return 1; }, clearInterval() {},
+    setTimeout(callback, milliseconds) { waits.push(milliseconds); setImmediate(callback); return 1; },
     async fetch(path, options) {
       let data;
       const body = options.body ? JSON.parse(options.body) : undefined;
       if (body) posts.push({ path, body });
+      if (restarting) { restarting = false; throw new TypeError('Failed to fetch'); } // Display rebooting.
       if (path === '/api/config') {
         if (body && body.backend && body.backend !== config.backend) {
           assert.deepEqual(Object.keys(body), ['backend']); // A switch is never mixed with other changes.
           profiles[config.backend] = { output_id: config.output_id, tiles: config.tiles };
           config.backend = body.backend;
           Object.assign(config, profiles[body.backend]);
+          restarting = true;
         } else if (body) Object.assign(config, body);
         data = { ...config, backends: config.backends.map(item => ({ ...item })) };
       } else if (path === '/api/status') {
@@ -306,6 +311,7 @@ async function checkBackends() {
   nodes.get('backend').listeners.change();
   await flush();
   assert.deepEqual(posts.at(-1), { path: '/api/config', body: { backend: 'sonos' } });
+  assert.deepEqual(waits, [3000, 1500]); // Waited for the restart and retried once while it was offline.
   assert.equal(nodes.get('maSettings').hidden, true);
   assert.equal(nodes.get('sonosSettings').hidden, false);
   assert.equal(nodes.get('curated').children.length, 0);

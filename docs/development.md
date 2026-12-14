@@ -84,6 +84,35 @@ Use its documented invocation and synthetic token. Configure the device with
 the host's LAN IP and mock port when testing on hardware; `localhost` on the
 ESP32 refers to the ESP32. Do not forward the mock to the internet.
 
+## Mock Sonos speaker
+
+`tools/mock_sonos.py` is a synthetic Sonos speaker (stdlib only) for testing the
+native Sonos backend on hardware without a real speaker. It answers SOAP
+control, browsing/search, `/getaa` covers from `tests/fixtures`, GENA
+subscriptions with NOTIFY events and, with `--ssdp`, discovery. It plays no
+audio and contacts nothing except the subscribing display's callback.
+
+```sh
+python3 tools/mock_sonos.py --host <mac-lan-ip> --allow-network-bind --ssdp
+```
+
+Select the Sonos backend on the parent page and enter the same address (or use
+"Find speakers"). Port 1400 is fixed by the Sonos protocol.
+
+## Measurement build
+
+`sdkconfig.measure` enables `CONFIG_SONOKIDS_MEASURE`. It logs heap, PSRAM,
+socket and task-stack metrics every 10 s, plus cover fetch/decode and child
+action durations (`measure` log tag), and disables automatic updates. Use a
+separate build directory so the release configuration is untouched:
+
+```sh
+idf.py -B build-measure -DSDKCONFIG=build-measure/sdkconfig \
+  -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.measure" build
+```
+
+Never publish a measurement build.
+
 ## Validation
 
 ```sh

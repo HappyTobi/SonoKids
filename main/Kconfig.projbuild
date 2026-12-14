@@ -1,0 +1,12 @@
+menu "Sonokids"
+
+config SONOKIDS_MEASURE
+    bool "Measurement build (development only)"
+    default n
+    help
+        Logs heap, PSRAM, socket and task-stack metrics every 10 seconds and the
+        duration of cover loading and child actions. Automatic updates are
+        disabled so the measured firmware is not replaced. Never enable this
+        for releases. Build with sdkconfig.measure (see docs/development.md).
+
+endmenu

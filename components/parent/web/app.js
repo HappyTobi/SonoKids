@@ -39,6 +39,16 @@
     }
     return data;
   }
+  const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+  // The display restarts 1.5 s after a backend switch; wait until it answers again.
+  async function waitForRestart() {
+    $('browseStatus').textContent = 'The display is restarting to apply the music backend…';
+    await pause(3000);
+    for (let attempt = 0; attempt < 20; ++attempt) {
+      try { return await api('/api/status'); } catch (_) { await pause(1500); }
+    }
+    throw new Error('The display did not come back after restarting; reload this page');
+  }
   async function run(operation, success) {
     if (busy) return;
     busy = true;
@@ -370,6 +380,7 @@
       try {
         // Sent on its own: the server keeps each backend's output and shelf separately.
         await api('/api/config', { backend: target });
+        await waitForRestart();
       } finally {
         players = [];
         $('results').replaceChildren();
@@ -378,7 +389,7 @@
         await loadConfig();
       }
       await refreshStatus();
-    }, 'Music backend switched. Its saved output and shelf are active on the child screen.');
+    }, 'Music backend switched. The display restarted; its saved output and shelf are active on the child screen.');
   });
   $('mediaType').addEventListener('change', renderSource);
   $('findSpeakers').addEventListener('click', () => run(async () => {

@@ -39,7 +39,7 @@ The scaled cover decoder moved to `components/artwork/scaled.cpp`.
 
 ## Not done
 
-- On-device memory, socket and timing measurements.
+- Internal-RAM headroom follow-up (on-device measurements are in the tracker, NS9).
 - Testing against real Sonos speakers (DIDL variants, `x-rincon-playlist`
   queueing, multicast discovery, GENA headers).
 - Streaming-service catalogue search (only speaker Favorites/playlists).
@@ -54,3 +54,6 @@ python3 tests/sonos_run.py
 Compiles the production sources (and LVGL's TJpgDec) with
 AddressSanitizer/UndefinedBehaviorSanitizer against synthetic fixtures only.
 `make test` includes it.
+
+`tools/mock_sonos.py` is a synthetic speaker for trying the backend on the
+display (see `docs/development.md`).

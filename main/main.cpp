@@ -5,6 +5,8 @@
 #include "sonokids/parent.hpp"
 #include "sonokids/ui.hpp"
 #include "sonokids/update.hpp"
+#include "measure.hpp"
+#include "sdkconfig.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -57,7 +59,7 @@ public:
             backend_ = std::move(created);
         }
         if (!parent_.start(*this, error)) return false;
-        update_.configure(config_);
+        update_.configure(update_config(config_));
         if (!update_.start()) { error = "Update task startup failed"; return false; }
         storage_ok_ = storage_check();
         refresh_hint();
@@ -152,8 +154,11 @@ public:
             std::lock_guard<std::mutex> snapshot(config_mutex_);
             config_ = next;
         }
-        update_.configure(next);
+        update_.configure(update_config(next));
         if (wifi_changed) network_change_at_ = esp_timer_get_time() + 1500000;
+        // Tasks of the previous backend leave internal RAM fragmented (largest block 36 -> 9 KiB
+        // after a few switches on hardware); a restart starts the new backend on clean memory.
+        if (switching) restart_at_ = esp_timer_get_time() + 1500000;
         return true;
     }
 
@@ -209,6 +214,14 @@ public:
     }
 
     void tick() {
+        const int64_t restart = restart_at_.load();
+        if (restart && esp_timer_get_time() >= restart) {
+            std::unique_lock<std::recursive_mutex> lock(mutex_, std::try_to_lock);
+            if (lock.owns_lock() && !updating_) {
+                ESP_LOGI("app", "Restarting to apply the new music backend");
+                esp_restart();
+            }
+        }
         const int64_t pending = network_change_at_.load();
         if (pending && esp_timer_get_time() >= pending) {
             std::unique_lock<std::recursive_mutex> lock(mutex_, std::try_to_lock);
@@ -267,6 +280,7 @@ private:
     std::string display_hint_;
     bool updating_ = false, storage_ok_ = false;
     std::atomic<int64_t> network_change_at_{0};
+    std::atomic<int64_t> restart_at_{0};
     Config config_;
     Settings settings_;
     std::mutex backend_mutex_;
@@ -274,6 +288,13 @@ private:
     std::atomic<uint32_t> context_{1};
     Network network_;
     ParentServer parent_;
+    static Config update_config(Config config) {
+#if CONFIG_SONOKIDS_MEASURE
+        config.auto_update = false; // Keep the measured firmware installed.
+#endif
+        return config;
+    }
+
     Update update_;
 };
 }
@@ -297,6 +318,7 @@ extern "C" void app_main() {
         lv_obj_center(message);
         while (true) { board::tick(); lv_timer_handler(); vTaskDelay(pdMS_TO_TICKS(10)); }
     }
+    measure::start();
     Ui ui;
     ui.start(app, app.setup_hint());
     const int64_t boot = esp_timer_get_time();

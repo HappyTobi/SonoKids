@@ -68,6 +68,8 @@ bool Network::configure(const Config& config, std::string& error) {
     if (fallback_) fallback();
     result = esp_wifi_start();
     if (result != ESP_OK) { error = "Wi-Fi start failed"; return false; }
+    // The display is mains powered; modem sleep added up to ~600 ms per LAN round trip.
+    if (esp_wifi_set_ps(WIFI_PS_NONE) != ESP_OK) ESP_LOGW("network", "Wi-Fi power saving could not be disabled");
     started_ = true;
     return true;
 }

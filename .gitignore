@@ -1,4 +1,5 @@
 /build/
+/build-measure/
 /dist/
 /sdkconfig
 /sdkconfig.old

@@ -107,6 +107,7 @@ void action_worker(void*) {
         if (xQueueReceive(actions, &command, portMAX_DELAY) != pdTRUE) continue;
         std::string error;
         bool ok = false;
+        const int64_t started = esp_timer_get_time();
         if (esp_timer_get_time() - command.accepted > 500000) error = "Action expired; please tap again";
         else switch (command.kind) {
             case Kind::play: ok = app->play_tile(command.id, error); break;
@@ -114,12 +115,31 @@ void action_worker(void*) {
             case Kind::resume: ok = app->resume(error); break;
             case Kind::volume: ok = app->child_volume(command.value, error, command.output); break;
         }
+#if CONFIG_SONOKIDS_MEASURE
+        ESP_LOGI("measure", "action %d %s in %lld ms (queued %lld ms)", static_cast<int>(command.kind),
+                 ok ? "ok" : "failed", (esp_timer_get_time() - started) / 1000, (started - command.accepted) / 1000);
+#else
+        (void)started;
+#endif
         std::lock_guard<std::mutex> lock(state_mutex);
         action_error = ok ? "" : (error.empty() ? "Action failed" : error);
         if (ok && command.kind == Kind::play) confirmed_id = command.id;
         action_busy = false;
     }
 }
+
+// Decoded covers of recently shown tiles, so changing pages redraws them at once
+// instead of fetching and decoding again. Guarded by state_mutex.
+struct CachedCover {
+    std::string key;
+    unsigned width = 0, height = 0;
+    std::vector<uint8_t> bytes;
+};
+constexpr size_t cover_cache_limit = 12; // <=12 x 192x192 RGB888 (~1.3 MiB, PSRAM).
+std::vector<CachedCover> cover_cache;    // Most recently used last.
+std::string cover_cache_scope;           // Backend and connection context of the cached covers.
+
+std::string cover_key(const Tile& tile) { return tile.id + '\n' + tile.image; }
 
 void art_worker(void*) {
     unsigned seen = 0;
@@ -147,7 +167,9 @@ void art_worker(void*) {
                 }
                 std::vector<uint8_t> jpeg;
                 ArtResult result{current, i, 0, 0, {}, {}};
+                const int64_t fetch_start = esp_timer_get_time();
                 bool ok = app->artwork(requests[i], jpeg, result.error);
+                const int64_t decode_start = esp_timer_get_time();
                 if (ok && !decode_artwork(jpeg, result.bytes, result.width, result.height, result.error)) {
                     // Larger covers (e.g. native Sonos art) are sampled down to the tile size.
                     cover::ArtworkInfo info;
@@ -160,10 +182,19 @@ void art_worker(void*) {
                     ESP_LOGW("ui", "Cover slot %u: %s; retrying", i, result.error.c_str());
                 } else {
                     ESP_LOGI("ui", "Cover slot %u decoded: %ux%u RGB888", i, result.width, result.height);
+#if CONFIG_SONOKIDS_MEASURE
+                    ESP_LOGI("measure", "cover %u: %u bytes fetched in %lld ms, decoded in %lld ms", i,
+                             static_cast<unsigned>(jpeg.size()), (decode_start - fetch_start) / 1000,
+                             (esp_timer_get_time() - decode_start) / 1000);
+#endif
                     complete[i] = true;
                 }
                 std::lock_guard<std::mutex> lock(state_mutex);
                 if (art_generation != current) break;
+                if (result.error.empty()) {
+                    if (cover_cache.size() == cover_cache_limit) cover_cache.erase(cover_cache.begin());
+                    cover_cache.push_back({cover_key(requests[i]), result.width, result.height, result.bytes});
+                }
                 art_results.push_back(std::move(result));
             }
             retry_at = esp_timer_get_time() + 15000000;
@@ -320,17 +351,46 @@ void render_page() {
     ++generation;
     cover_errors = {};
     std::vector<Tile> requests;
+    const auto context = app->status().context;
+    const auto backend = app->configuration().backend;
     show_cover(hero_image, nullptr, 210);
+    std::unique_lock<std::mutex> cache_lock(state_mutex);
+    const auto scope = backend + '\n' + std::to_string(context);
+    if (scope != cover_cache_scope) cover_cache.clear();
+    cover_cache_scope = scope;
     for (unsigned i = 0; i < 4; ++i) {
-        show_cover(images[i], nullptr, 84);
         lv_image_cache_drop(&covers[i].descriptor);
         covers[i].bytes.clear();
         const auto index = page * 4 + i;
+        const auto found = index < tiles.size() && !tiles[index].image.empty() ?
+            std::find_if(cover_cache.begin(), cover_cache.end(),
+                         [&](const CachedCover& entry) { return entry.key == cover_key(tiles[index]); }) :
+            cover_cache.end();
+        if (found != cover_cache.end() && !enrolling) {
+            std::rotate(found, found + 1, cover_cache.end());
+            const auto& cached = cover_cache.back();
+            auto& cover = covers[i];
+            cover.bytes = cached.bytes;
+            cover.descriptor = {};
+            cover.descriptor.header.magic = LV_IMAGE_HEADER_MAGIC;
+            cover.descriptor.header.cf = LV_COLOR_FORMAT_RGB888;
+            cover.descriptor.header.w = cached.width;
+            cover.descriptor.header.h = cached.height;
+            cover.descriptor.header.stride = cached.width * 3;
+            cover.descriptor.data_size = cover.bytes.size();
+            cover.descriptor.data = cover.bytes.data();
+            show_cover(images[i], &cover.descriptor, 84);
+        } else {
+            show_cover(images[i], nullptr, 84);
+        }
         if (index < tiles.size() && !enrolling) {
             lv_label_set_text(titles[i], tiles[index].display_title().c_str());
             requests.push_back(tiles[index]);
+            // Already drawn from the cache; the cover task skips tiles without an image.
+            if (found != cover_cache.end()) requests.back().image.clear();
         }
     }
+    cache_lock.unlock();
     char text[32];
     snprintf(text, sizeof(text), "%u / %u", page + 1, static_cast<unsigned>(pages));
     lv_label_set_text(page_text, text);
@@ -339,8 +399,8 @@ void render_page() {
     render_selection();
     std::lock_guard<std::mutex> lock(state_mutex);
     art_requests = std::move(requests);
-    art_context = app->status().context;
-    art_backend = app->configuration().backend;
+    art_context = context;
+    art_backend = backend;
     art_generation = generation;
     art_results.clear();
 }
@@ -477,8 +537,10 @@ void Ui::start(App& application, const std::string& setup) {
     hidden(notice_box, true);
     render_page();
     last_refresh = 0;
-    configASSERT(xTaskCreate(action_worker, "child_control", 8192, nullptr, 4, nullptr) == pdPASS);
-    configASSERT(xTaskCreate(art_worker, "cover_fetch", 8192, nullptr, 2, nullptr) == pdPASS);
+    // Native Sonos playback parses SOAP/DIDL on this task; 8 KiB left under 1 KiB unused on hardware.
+    configASSERT(xTaskCreate(action_worker, "child_control", 12288, nullptr, 4, nullptr) == pdPASS);
+    // Pinned away from the LVGL loop (core 0): large covers take up to ~2 s to decode.
+    configASSERT(xTaskCreatePinnedToCore(art_worker, "cover_fetch", 8192, nullptr, 2, nullptr, 1) == pdPASS);
 }
 
 void Ui::setup_hint(const std::string& text, bool enrollment) {

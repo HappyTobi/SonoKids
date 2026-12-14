@@ -51,12 +51,19 @@ int xTaskCreate(void (*worker)(void*), const char* name, unsigned, void*, unsign
     assert(workers.emplace(name, worker).second);
     return pdPASS;
 }
+int xTaskCreatePinnedToCore(void (*worker)(void*), const char* name, unsigned stack, void* arg, unsigned priority,
+                            void* handle, int core) {
+    assert(core == 0 || core == 1);
+    return xTaskCreate(worker, name, stack, arg, priority, handle);
+}
 void vTaskDelay(TickType_t) { throw Yield{}; }
 static void run(const char* name) {
     try { workers.at(name)(nullptr); }
     catch (const Yield&) {}
 }
+static unsigned artwork_calls = 0;
 static bool fake_artwork(const std::string& image, std::vector<uint8_t>& bytes, std::string& error) {
+    ++artwork_calls;
     if (artwork_fails) { error = "Synthetic unavailable cover"; return false; }
     if (demo_artwork.empty()) bytes = jpeg;
     else bytes = demo_artwork.at(image);
@@ -427,6 +434,17 @@ int main(int argc, char** argv) {
     click(357, 34); pump(); // Pager leaves the large player view safely.
     assert(visible("1 / 2") && visible("Sonokids"));
     run("cover_fetch"); pump();
+    {
+        // Returning to already shown pages uses decoded covers instead of fetching again.
+        const auto fetched = artwork_calls;
+        const auto p = physical(165, 95);
+        const auto shown = screen[p.y * 480 + p.x];
+        click(446, 34); pump(); run("cover_fetch"); pump();
+        click(357, 34); pump(); // Cached covers are drawn without waiting for the cover task.
+        assert(visible("1 / 2") && screen[p.y * 480 + p.x] == shown);
+        run("cover_fetch"); pump();
+        assert(artwork_calls == fetched && screen[p.y * 480 + p.x] == shown);
+    }
     app.reject_play = true; app.state.playing = false; app.state.known_idle = true;
     click(125, 110); run("child_control"); pump();
     assert(visible("Playback timed out; outcome uncertain, command will not be replayed") && !visible("Playing"));
