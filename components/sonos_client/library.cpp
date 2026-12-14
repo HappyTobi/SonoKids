@@ -132,6 +132,34 @@ std::string search_object(const std::string& container, const std::string& term)
     return result;
 }
 
+bool artwork_url(const std::string& art, const std::vector<std::string>& speakers,
+                 std::string& url, std::string& error) {
+    url.clear();
+    error = "Cover art location is not allowed";
+    if (art.empty() || art.size() > 2048) return false;
+    for (unsigned char c : art) if (c <= 32 || c == 127 || c == '\\') return false;
+    if (art[0] == '/') {
+        if (art.size() < 2 || art[1] == '/' || speakers.empty()) return false;
+        url = "http://" + speakers.front() + ":1400" + art;
+        error.clear();
+        return true;
+    }
+    const bool secure = art.rfind("https://", 0) == 0;
+    if (!secure && art.rfind("http://", 0) != 0) return false;
+    const size_t start = secure ? 8 : 7;
+    const size_t end = std::min(art.find_first_of("/?#", start), art.size());
+    const std::string authority = art.substr(start, end - start);
+    if (authority.empty() || authority.find('@') != std::string::npos) return false;
+    if (!secure) {
+        const auto colon = authority.rfind(':');
+        if (colon == std::string::npos || authority.substr(colon + 1) != "1400") return false;
+        if (std::find(speakers.begin(), speakers.end(), authority.substr(0, colon)) == speakers.end()) return false;
+    }
+    url = art;
+    error.clear();
+    return true;
+}
+
 std::string tile_id(const std::string& key) {
     uint64_t hash = 1469598103934665603ULL;
     for (unsigned char c : key) { hash ^= c; hash *= 1099511628211ULL; }

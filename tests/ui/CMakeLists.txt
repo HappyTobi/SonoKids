@@ -14,7 +14,7 @@ add_executable(ui_interaction_tests ../ui_interact.cpp ../../components/ui/ui.cp
     ../../components/ui/fonts/sonokids_text_14.c ../../components/ui/fonts/sonokids_text_16.c
     ../../components/ui/fonts/sonokids_text_18.c ../../components/ui/fonts/sonokids_text_20.c
     ../../components/ui/fonts/sonokids_text_24.c
-    ../../components/artwork/jpeg.cpp ../../components/artwork/decode.cpp)
+    ../../components/artwork/jpeg.cpp ../../components/artwork/decode.cpp ../../components/artwork/scaled.cpp)
 target_include_directories(ui_interaction_tests PRIVATE support ../../components/model/include
     ../../components/ui/include ../../components/artwork/include ../../components/board/include)
 target_compile_features(ui_interaction_tests PRIVATE cxx_std_17)

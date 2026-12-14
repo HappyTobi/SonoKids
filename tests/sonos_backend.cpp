@@ -48,6 +48,15 @@ const std::string album_res = "x-rincon-cpcontainer:1004206calbum%3a1?sid=9&flag
 
 int64_t esp_timer_get_time() { return clock_us; }
 
+std::vector<std::string> fetched;
+bool sonokids::sonos::fetch_image(const std::string& url, size_t limit, std::vector<uint8_t>& bytes, std::string&) {
+    fetched.push_back(url);
+    assert(limit == 256 * 1024);
+    bytes = url.find("bad") != std::string::npos ? std::vector<uint8_t>{'<', 'h', 't'} :
+                                                   std::vector<uint8_t>{0xff, 0xd8, 0xff, 0xe0};
+    return true;
+}
+
 HttpReply HttpTransport::post(const SoapRequest& request) {
     std::lock_guard<std::mutex> lock(speaker_mutex);
     calls.push_back(request);
@@ -120,6 +129,15 @@ int main() {
     tile.custom_title = "Schlaflied";
     tile.title = "client supplied";
     assert(backend->validate_tile(tile, error) && tile.title == "Gute Nacht" && tile.custom_title == "Schlaflied");
+
+    std::vector<uint8_t> cover;
+    assert(backend->artwork(tile, cover, error) && cover.size() == 4 &&
+           fetched.back() == "http://10.0.0.11:1400/getaa?s=1&u=FV:2/1");
+    Tile hostile = tile;
+    hostile.image = "http://192.168.1.1/router";
+    assert(!backend->artwork(hostile, cover, error) && fetched.size() == 1);
+    hostile.image = "/getaa?bad";
+    assert(!backend->artwork(hostile, cover, error) && cover.empty()); // Not an image.
 
     config.output_id = "group:RINCON_B,RINCON_C";
     config.tiles = {tile};

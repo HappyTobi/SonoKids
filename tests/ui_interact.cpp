@@ -407,6 +407,18 @@ int main(int argc, char** argv) {
     assert(app.calls.back() == "play:5" && visible("Cover unavailable; retrying"));
     artwork_fails = false; run("cover_fetch"); pump();
     color(165, 95, 0xf800);
+    {
+        // Larger native covers (1536 px) are sampled down; a context change re-fetches covers.
+        const auto small = jpeg;
+        std::string large = argv[1];
+        large = large.substr(0, large.rfind('/') + 1) + "sonos-cover-large.jpg";
+        jpeg = read_image(large);
+        app.state.context = 7; pump(); run("cover_fetch"); pump();
+        assert(!visible("Some covers unavailable; retrying"));
+        jpeg = small;
+        app.state.context = 8; pump(); run("cover_fetch"); pump();
+        color(165, 95, 0xf800);
+    }
     app.cfg.tiles[4].custom_title = "My story"; pump();
     assert(visible("My story"));
     run("cover_fetch"); pump();

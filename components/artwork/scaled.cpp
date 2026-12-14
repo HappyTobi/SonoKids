@@ -1,9 +1,9 @@
-#include "sonokids/sonos_artwork.hpp"
+#include "sonokids/artwork_scaled.hpp"
 #include "src/libs/tjpgd/tjpgd.h"
 #include <algorithm>
 #include <cstring>
 
-namespace sonokids::sonos {
+namespace sonokids::cover {
 namespace {
 static_assert(JD_FORMAT == 0, "Native artwork requires TJpgDec RGB888 output");
 
@@ -110,4 +110,4 @@ bool decode_artwork(const std::vector<uint8_t>& jpeg, std::vector<uint8_t>& rgb,
     return true;
 }
 
-} // namespace sonokids::sonos
+} // namespace sonokids::cover

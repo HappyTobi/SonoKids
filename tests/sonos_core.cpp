@@ -1,4 +1,5 @@
-#include "sonokids/sonos_artwork.hpp"
+#include "sonokids/artwork_scaled.hpp"
+#include "sonokids/sonos_content.hpp"
 #include "sonokids/sonos_content.hpp"
 #include <array>
 #include <cassert>
@@ -8,6 +9,7 @@
 #include <iterator>
 
 using namespace sonokids::sonos;
+using namespace sonokids::cover;
 
 namespace {
 void content() {

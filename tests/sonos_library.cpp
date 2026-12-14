@@ -111,6 +111,17 @@ int main() {
     assert(id.size() == 22 && id.rfind("sonos:", 0) == 0 && id == tile_id("sonos-content://Sonos_hh1/favorites/FV%3A2%2F1") &&
            id != tile_id("sonos-content://Sonos_hh2/favorites/FV%3A2%2F1"));
 
+    std::string url;
+    const std::vector<std::string> speakers{"10.0.0.11", "10.0.0.12"};
+    assert(artwork_url("/getaa?s=1&u=x", speakers, url, error) && url == "http://10.0.0.11:1400/getaa?s=1&u=x");
+    assert(artwork_url("http://10.0.0.12:1400/img/a.jpg", speakers, url, error));
+    assert(artwork_url("https://i.scdn.co/image/abc", speakers, url, error) && url == "https://i.scdn.co/image/abc");
+    for (const char* rejected : {"http://10.0.0.99:1400/a", "http://10.0.0.11/a", "http://10.0.0.11:80/a",
+                                 "//evil/a", "file:///etc/x", "https://user@host/a", "https://", "/a b",
+                                 "http://10.0.0.11:1400@evil:1400/a", "ftp://10.0.0.11:1400/a"})
+        assert(!artwork_url(rejected, speakers, url, error) && url.empty());
+    assert(!artwork_url("/getaa?x", {}, url, error));
+
     Fake fake;
     Controller controller(fake, [] { return int64_t{1}; });
     assert(controller.configure("10.0.0.11", error));

@@ -5,7 +5,10 @@
 #include <string>
 #include <vector>
 
-namespace sonokids::sonos {
+namespace sonokids::cover {
+
+// Bounded baseline-JPEG decoder that samples large covers (e.g. Sonos album art
+// up to 1536 px) down to <=192 px without a full-size RGB allocation.
 
 constexpr size_t artwork_compressed_limit = 256 * 1024;
 constexpr unsigned artwork_source_limit = 1536;
@@ -22,4 +25,4 @@ bool inspect_artwork(const std::vector<uint8_t>& jpeg, ArtworkInfo&, std::string
 bool decode_artwork(const std::vector<uint8_t>& jpeg, std::vector<uint8_t>& rgb,
                     ArtworkInfo&, std::string& error);
 
-} // namespace sonokids::sonos
+} // namespace sonokids::cover

@@ -15,4 +15,8 @@ private:
     int timeout_ms_;
 };
 
+// Single bounded GET of cover art; no redirects. Callers resolve the URL with
+// artwork_url() first, so only speaker-local or verified-HTTPS URLs are fetched.
+bool fetch_image(const std::string& url, size_t limit, std::vector<uint8_t>& bytes, std::string& error);
+
 } // namespace sonokids::sonos

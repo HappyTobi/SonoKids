@@ -15,6 +15,7 @@ namespace {
 using namespace std::chrono_literals;
 
 int64_t now_ms() { return esp_timer_get_time() / 1000; }
+constexpr size_t artwork_limit = 256 * 1024;
 
 struct SourceSpec {
     const char* id;
@@ -225,10 +226,20 @@ public:
         return write([&] { return controller_.volume(config.output_id, level, error); }, error);
     }
 
-    bool artwork(const Tile&, std::vector<uint8_t>& bytes, std::string& error) override {
+    bool artwork(const Tile& tile, std::vector<uint8_t>& bytes, std::string& error) override {
         bytes.clear();
-        error = "Sonos cover art is not available yet";
-        return false;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!configured_) { error = "Enter the address of one Sonos speaker in the parent page"; return false; }
+        }
+        std::string url;
+        if (!sonos::artwork_url(tile.image, controller_.hosts(), url, error)) return false;
+        // Not serialized with control: cover downloads must never delay a child's tap.
+        if (!sonos::fetch_image(url, artwork_limit, bytes, error)) return false;
+        const bool jpeg = bytes.size() >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff;
+        const bool png = bytes.size() >= 8 && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
+        if (!jpeg && !png) { bytes.clear(); error = "Cover art is not a JPEG or PNG image"; return false; }
+        return true;
     }
 
 private:

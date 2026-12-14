@@ -20,8 +20,9 @@ with tempfile.TemporaryDirectory(prefix="sonokids-native-") as directory:
     subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17",
                     "-Wall", "-Wextra", "-Werror", *flags,
                     "-I" + str(ROOT / "components/sonos_client/include"),
+                    "-I" + str(ROOT / "components/artwork/include"),
                     str(ROOT / "components/sonos_client/content.cpp"),
-                    str(ROOT / "components/sonos_client/artwork.cpp"),
+                    str(ROOT / "components/artwork/scaled.cpp"),
                     str(ROOT / "tests/sonos_core.cpp"), str(build / "tjpgd.o"),
                     "-o", str(build / "native")], check=True)
     subprocess.run([str(build / "native"), str(ROOT / "tests/fixtures/cover.jpg"),

@@ -1,6 +1,7 @@
 #include "sonokids/ui.hpp"
 #include "sonokids/fonts.hpp"
 #include "sonokids/artwork.hpp"
+#include "sonokids/artwork_scaled.hpp"
 #include "sonokids/diagnostics.hpp"
 #include "sonokids/board.hpp"
 #include "sonokids/volume.hpp"
@@ -145,9 +146,15 @@ void art_worker(void*) {
                     if (art_generation != current) break;
                 }
                 std::vector<uint8_t> jpeg;
-                ArtResult result{current, i};
-                const bool ok = app->artwork(requests[i], jpeg, result.error) &&
-                    decode_artwork(jpeg, result.bytes, result.width, result.height, result.error);
+                ArtResult result{current, i, 0, 0, {}, {}};
+                bool ok = app->artwork(requests[i], jpeg, result.error);
+                if (ok && !decode_artwork(jpeg, result.bytes, result.width, result.height, result.error)) {
+                    // Larger covers (e.g. native Sonos art) are sampled down to the tile size.
+                    cover::ArtworkInfo info;
+                    ok = cover::decode_artwork(jpeg, result.bytes, info, result.error);
+                    result.width = info.width;
+                    result.height = info.height;
+                }
                 if (!ok) {
                     diagnostics().record("Artwork", result.error);
                     ESP_LOGW("ui", "Cover slot %u: %s; retrying", i, result.error.c_str());

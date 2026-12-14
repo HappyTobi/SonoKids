@@ -45,6 +45,12 @@ bool playback_item(const DidlEntry&, std::string& uri, std::string& metadata, st
 // Library search object ("A:ALBUM:<percent-encoded term>").
 std::string search_object(const std::string& container, const std::string& term);
 
+// Resolves a DIDL albumArtURI into a fetchable URL. Relative paths go to a known
+// speaker on port 1400; absolute http:// only to a known speaker on port 1400;
+// https:// to any host without credentials (verified TLS). Everything else is rejected.
+bool artwork_url(const std::string& art, const std::vector<std::string>& speakers,
+                 std::string& url, std::string& error);
+
 // Stable curated-tile ID for a media key: "sonos:" + 16 hex digits (FNV-1a 64).
 std::string tile_id(const std::string& key);
 

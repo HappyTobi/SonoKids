@@ -1,4 +1,5 @@
 #include "sonokids/sonos_http.hpp"
+#include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include <array>
 
@@ -61,6 +62,37 @@ HttpReply HttpTransport::post(const SoapRequest& request) {
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
     return reply;
+}
+
+bool fetch_image(const std::string& url, size_t limit, std::vector<uint8_t>& bytes, std::string& error) {
+    bytes.clear();
+    esp_http_client_config_t options{};
+    options.url = url.c_str();
+    options.timeout_ms = 8000;
+    options.disable_auto_redirect = true;
+    options.keep_alive_enable = false;
+    options.buffer_size = 2048;
+    if (url.rfind("https://", 0) == 0) options.crt_bundle_attach = esp_crt_bundle_attach;
+    auto* client = esp_http_client_init(&options);
+    if (!client) { error = "Cover art HTTP allocation failed"; return false; }
+    bool ok = false;
+    if (esp_http_client_open(client, 0) == ESP_OK) {
+        const auto length = esp_http_client_fetch_headers(client);
+        if (length >= 0 && static_cast<size_t>(length) <= limit && esp_http_client_get_status_code(client) == 200) {
+            std::array<char, 2048> buffer{};
+            int count = 0;
+            bool oversized = false;
+            while ((count = esp_http_client_read(client, buffer.data(), buffer.size())) > 0) {
+                if (bytes.size() + static_cast<size_t>(count) > limit) { oversized = true; break; }
+                bytes.insert(bytes.end(), buffer.begin(), buffer.begin() + count);
+            }
+            ok = !oversized && count == 0 && esp_http_client_is_complete_data_received(client) && !bytes.empty();
+        }
+    }
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    if (!ok) { bytes.clear(); error = "Cover art unavailable, incomplete or too large"; }
+    return ok;
 }
 
 } // namespace sonokids::sonos
