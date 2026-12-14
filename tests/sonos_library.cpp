@@ -1,6 +1,7 @@
 #include "sonokids/sonos_content.hpp"
 #include "sonokids/sonos_control.hpp"
 #include "sonokids/sonos_discovery.hpp"
+#include "sonokids/sonos_events.hpp"
 #include "sonokids/sonos_xml.hpp"
 #include <cassert>
 #include <iostream>
@@ -46,6 +47,33 @@ const std::string albums = didl_open +
     "<item id=\"S://nas/music/song.mp3\" parentID=\"A:TRACKS\" restricted=\"true\"><dc:title>Song</dc:title>"
     "<upnp:class>object.item.audioItem.musicTrack</upnp:class><res>x-file-cifs://nas/music/song.mp3</res></item>"
     "</DIDL-Lite>";
+
+struct FakeEvents final : EventTransport {
+    std::vector<std::string> log;
+    bool fail = false;
+    unsigned next = 1;
+    SubscribeReply subscribe(const std::string& host, const std::string& path, const std::string& callback,
+                             unsigned timeout) override {
+        log.push_back("SUBSCRIBE " + host + path + " " + callback + " " + std::to_string(timeout));
+        SubscribeReply reply;
+        if (fail) return reply;
+        reply.ok = true;
+        reply.sid = "uuid:RINCON_SUB_" + std::to_string(next++);
+        reply.timeout_s = 120;
+        return reply;
+    }
+    SubscribeReply renew(const std::string& host, const std::string& path, const std::string& sid, unsigned) override {
+        log.push_back("RENEW " + host + path + " " + sid);
+        SubscribeReply reply;
+        reply.ok = !fail;
+        reply.sid = sid;
+        reply.timeout_s = 120;
+        return reply;
+    }
+    void unsubscribe(const std::string& host, const std::string& path, const std::string& sid) override {
+        log.push_back("UNSUBSCRIBE " + host + path + " " + sid);
+    }
+};
 
 struct Fake final : SoapTransport {
     std::string result = favorites, returned = "3", total = "7", fault;
@@ -169,5 +197,82 @@ int main() {
     const auto sent = fake.calls.size();
     assert(!controller.browse({"Sonos_hh1", ContentSource::favorites, "FV:2"}, true, 3, 1, page, error) &&
            fake.calls.size() == sent); // Invalid metadata pagination is never sent.
+    // GENA NOTIFY parsing.
+    NotifyHead head;
+    const std::string notify = "NOTIFY /sonos/av HTTP/1.1\r\nHOST: 10.0.0.50:1401\r\nCONTENT-TYPE: text/xml\r\n"
+        "CONTENT-LENGTH: 120\r\nNT: upnp:event\r\nNTS: upnp:propchange\r\nSID: uuid:RINCON_SUB_1\r\nSEQ: 0\r\n";
+    assert(parse_notify_head(notify, head, error) && head.path == "/sonos/av" && head.sid == "uuid:RINCON_SUB_1" &&
+           head.seq == 0 && head.length == 120);
+    for (const std::string& bad : {std::string("GET /sonos/av HTTP/1.1\r\n"),
+             notify + "TRANSFER-ENCODING: chunked\r\n", std::string(notify).replace(notify.find("120"), 3, "99999"),
+             std::string(notify).replace(notify.find("SEQ: 0"), 6, "SEQ: x"),
+             std::string(notify).replace(notify.find("uuid:"), 5, "nope:"), notify + std::string(3000, 'a')})
+        assert(!parse_notify_head(bad, head, error));
+    const std::string last_change = "<Event xmlns=\"urn:schemas-upnp-org:metadata-1-0/AVT/\"><InstanceID val=\"0\">"
+        "<TransportState val=\"PAUSED_PLAYBACK\"/><AVTransportURI val=\"x-rincon-queue:RINCON_B#0\"/>"
+        "<CurrentTrackMetaData val=\"" + xml_escape(didl_open + "<item id=\"1\"><dc:title>T</dc:title></item></DIDL-Lite>") +
+        "\"/></InstanceID></Event>";
+    auto property_set = [](const std::string& inner) {
+        return "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property>" + inner +
+               "</e:property></e:propertyset>";
+    };
+    EventUpdate update;
+    assert(parse_notify_body(property_set("<LastChange>" + xml_escape(last_change) + "</LastChange>"), update, error) &&
+           update.transport_state == "PAUSED_PLAYBACK" && update.transport_uri == "x-rincon-queue:RINCON_B#0" &&
+           update.volume == -1);
+    const std::string rendering = "<Event><InstanceID val=\"0\"><Volume channel=\"LF\" val=\"100\"/>"
+        "<Volume channel=\"Master\" val=\"23\"/></InstanceID></Event>";
+    assert(parse_notify_body(property_set("<LastChange>" + xml_escape(rendering) + "</LastChange>"), update, error) &&
+           update.volume == 23 && update.transport_state.empty());
+    assert(parse_notify_body(property_set("<GroupVolume>41</GroupVolume>"), update, error) && update.volume == 41);
+    assert(!parse_notify_body(property_set("<GroupVolume>141</GroupVolume>"), update, error));
+    assert(!parse_notify_body("<other/>", update, error));
+    assert(!parse_notify_body(property_set("<LastChange>" + xml_escape("<Event><InstanceID val=\"0\"><Volume channel=\"Master\" val=\"-3\"/></InstanceID></Event>") + "</LastChange>"), update, error));
+
+    // Subscriptions: subscribe, renew at half time, sequence checks, gap recovery, move and clear.
+    FakeEvents events;
+    int64_t event_clock = 0;
+    EventSubscriptions subscriptions(events, [&] { return event_clock; });
+    assert(!subscriptions.healthy());
+    subscriptions.update("group:RINCON_B,RINCON_C", "10.0.0.12", true, "http://10.0.0.50:1401");
+    assert(events.log.size() == 2 && subscriptions.healthy());
+    assert(events.log[0] == "SUBSCRIBE 10.0.0.12/MediaRenderer/AVTransport/Event http://10.0.0.50:1401/sonos/av 300");
+    assert(events.log[1].find("/MediaRenderer/GroupRenderingControl/Event http://10.0.0.50:1401/sonos/grc") != std::string::npos);
+    std::string target;
+    head.path = "/sonos/av"; head.sid = "uuid:RINCON_SUB_1"; head.seq = 0;
+    assert(subscriptions.accept(head, target, error) && target == "group:RINCON_B,RINCON_C");
+    head.seq = 1;
+    assert(subscriptions.accept(head, target, error));
+    head.path = "/sonos/grc";
+    assert(!subscriptions.accept(head, target, error)); // SID belongs to another callback path.
+    head.path = "/sonos/av"; head.sid = "uuid:unknown";
+    assert(!subscriptions.accept(head, target, error) && subscriptions.healthy());
+    event_clock = 59'000;
+    subscriptions.update("group:RINCON_B,RINCON_C", "10.0.0.12", true, "http://10.0.0.50:1401");
+    assert(events.log.size() == 2); // Nothing to renew yet.
+    event_clock = 61'000;
+    subscriptions.update("group:RINCON_B,RINCON_C", "10.0.0.12", true, "http://10.0.0.50:1401");
+    assert(events.log.size() == 4 && events.log[2].rfind("RENEW", 0) == 0);
+    head.sid = "uuid:RINCON_SUB_1"; head.seq = 5; // Missed events 2..4.
+    assert(!subscriptions.accept(head, target, error) && error.find("gap") != std::string::npos && !subscriptions.healthy());
+    subscriptions.update("group:RINCON_B,RINCON_C", "10.0.0.12", true, "http://10.0.0.50:1401");
+    assert(events.log[4] == "UNSUBSCRIBE 10.0.0.12/MediaRenderer/AVTransport/Event uuid:RINCON_SUB_1" &&
+           events.log[5].rfind("SUBSCRIBE", 0) == 0 && subscriptions.healthy());
+    head.sid = "uuid:RINCON_SUB_3"; head.seq = 0;
+    assert(subscriptions.accept(head, target, error));
+    events.log.clear();
+    subscriptions.update("room:RINCON_A", "10.0.0.11", false, "http://10.0.0.50:1401");
+    assert(events.log.size() == 4 && events.log[0].rfind("UNSUBSCRIBE 10.0.0.12", 0) == 0 &&
+           events.log[3].find("10.0.0.11/MediaRenderer/RenderingControl/Event") != std::string::npos);
+    event_clock += 200'000; // Expired without renewal.
+    assert(!subscriptions.healthy());
+    events.fail = true;
+    subscriptions.update("room:RINCON_A", "10.0.0.11", false, "http://10.0.0.50:1401");
+    assert(!subscriptions.healthy());
+    events.log.clear();
+    subscriptions.clear();
+    assert(!subscriptions.healthy());
+
+    std::cout << "Native Sonos GENA event parsing and subscription lifecycle passed\n";
     std::cout << "Native Sonos DIDL parsing, playable-item mapping, household and browse paging passed\n";
 }

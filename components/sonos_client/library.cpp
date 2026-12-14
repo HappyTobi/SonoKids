@@ -234,6 +234,24 @@ void Controller::learn_hosts(const std::vector<std::string>& hosts) {
     }
 }
 
+bool Controller::apply_event(const std::string& output_id, const EventUpdate& update) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!have_state_ || state_.output_id != output_id || state_.mutation_pending) return false;
+    if (!update.transport_state.empty()) {
+        const auto& current = update.transport_state;
+        state_.playing = current == "PLAYING";
+        state_.paused = current == "PAUSED_PLAYBACK";
+        state_.stopped = current == "STOPPED" || current == "NO_MEDIA_PRESENT";
+    }
+    if (!update.transport_uri.empty())
+        state_.queue_source = update.transport_uri == "x-rincon-queue:" + state_.coordinator + "#0";
+    if (update.volume >= 0) {
+        state_.volume = update.volume;
+        state_.can_volume = true;
+    }
+    return true;
+}
+
 std::vector<std::string> Controller::hosts() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
     std::vector<std::string> result;

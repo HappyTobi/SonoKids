@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sonokids/sonos_content.hpp"
+#include "sonokids/sonos_events.hpp"
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -97,6 +98,9 @@ struct PlaybackState {
     bool uncertain = false; // last write may have partly applied; reconcile before trusting idle
     bool known_idle = false;
     std::string error;
+    std::string host;        // coordinator address used for the last state read
+    std::string coordinator; // coordinator UUID
+    bool group = false;
 };
 
 class Controller {
@@ -136,6 +140,9 @@ public:
     // Adds verified same-household speakers (e.g. after the seed changed address).
     // Kept in memory only; the saved speaker address is never rewritten.
     void learn_hosts(const std::vector<std::string>& hosts);
+    // Applies a validated GENA event for the polled output. Events update state
+    // immediately but never extend the poll freshness that known_idle requires.
+    bool apply_event(const std::string& output_id, const EventUpdate&);
 
 private:
     enum class Step { ok, rejected, uncertain };

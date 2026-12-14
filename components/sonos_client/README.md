@@ -1,80 +1,56 @@
-# Native Sonos feasibility core
+# Native Sonos client
 
-This component is **not an available playback backend yet**. No application/UI
-route uses it; nothing constructs its transport, so the firmware opens no Sonos
-connections, creates no tasks and changes no configuration.
-It is independently implemented C++17 and depends only on the already-pinned
-LVGL component for JPEG decoding. See [the workstream tracker](../../docs/native-sonos-plan.md).
+Independently implemented C++17 Sonos (UPnP/SOAP) client used by the
+`sonos` backend adapter in `components/backend/sonos_backend.cpp`. No Sonora
+code is used. Progress and evidence live in
+[the workstream tracker](../../docs/native-sonos-plan.md).
 
-`sonokids::sonos::MediaReference` identifies a household and one Favorites
-(`FV:2`), saved-playlist (`SQ:`) or local-library (`A:`) object. `media_key` and
-`parse_media_key` round-trip canonical `sonos-content://` lookup keys; these are
-not speaker playback URIs. Object IDs are bounded to 512 UTF-8 bytes, household
-IDs to 128 ASCII unreserved characters, and keys to 1728 bytes. Noncanonical
-encoding, controls, invalid UTF-8 and cross-source identities fail explicitly.
+## Files
 
-`browse_envelope` builds only read-only ContentDirectory Browse SOAP bodies,
-escaping object IDs. Pages are 1-24 items and offsets at most 100000; metadata
-reads require offset 0/count 1. It does not send requests, parse SOAP/DIDL
-responses, authorize a household or prove that an item is playable.
+| File | Purpose |
+|---|---|
+| `content.cpp` | Canonical `sonos-content://` lookup keys and read-only ContentDirectory Browse requests. |
+| `xml.cpp` | Bounded XML/SOAP reader (no DTD/entities, depth <=32, fault codes). |
+| `control.cpp` | Topology, outputs (`room:`/`group:`), `Controller` playback: queue replacement, pause/resume, room and group volume, state polling. |
+| `library.cpp` | DIDL parsing, queueable-type filtering, browsing/search, household, playable items, host learning, event application. |
+| `ssdp.cpp` / `discovery.cpp` | SSDP search request and strict reply parser / ESP32 UDP discovery. |
+| `events.cpp` / `listener.cpp` | GENA NOTIFY parsing and subscription lifecycle / ESP32 NOTIFY listener on port 1401. |
+| `http.cpp` | ESP32 SOAP, artwork and GENA transports (single request, no retry, no redirect). |
 
-`inspect_artwork` checks baseline JPEG headers before decoding: at most 256 KiB
-compressed, 16 KiB of headers, and 1536x1536 source pixels. `decode_artwork` uses
-the production LVGL TJpgDec and samples its MCU output into a <=192x192 LVGL
-RGB888 buffer (B,G,R bytes). Power-of-two nearest-neighbor sampling retains the
-last partial row/column without allocating a full-size decoded image.
+The scaled cover decoder moved to `components/artwork/scaled.cpp`.
 
-LVGL 9.2.2 disables TJpgDec's own scaling (`JD_USE_SCALE=0`), so decoding still
-processes the full bounded source. Maximum pixel storage is 110592 bytes plus a
-4096-byte decoder work pool, compressed input and object/allocation overhead.
-The source-pixel bound is not an ESP32 timing guarantee. Allocation and worker
-budgets must be established before integration. Progressive/arithmetic JPEG,
-PNG/WebP, large/unsupported headers and invalid/truncated images are rejected;
-there is no alternate codec or network resizing fallback.
+## Behaviour
 
-## Outputs and playback control (offline core)
+- Outputs are existing rooms or groups; groups are never created or changed.
+  Topology is re-read before every action, and a room that joined a group or a
+  group whose membership changed is rejected instead of redirected.
+- A cover tap replaces the queue (clear, enqueue, select queue, verify takeover,
+  `NORMAL` mode, seek track 1, play). Writes are never retried; an uncertain
+  step marks the queue state unknown.
+- Volume is one call for the backend: a room uses `SetVolume`, a group uses
+  `SnapshotGroupVolume` + `SetGroupVolume`.
+- Browsable sources: Favorites, Sonos playlists, and the local music library
+  (albums, tracks, playlists, searchable). Stations, shortcuts and audiobooks
+  are rejected.
+- Covers: speaker `/getaa` paths only from known speakers on port 1400, or
+  HTTPS without credentials; JPEG/PNG only.
+- Events update displayed state but never count as a fresh observation, so the
+  OTA idle gate still requires a recent poll.
 
-`sonos_xml` is a bounded XML/SOAP reader: it rejects DTD/entity declarations,
-unknown entities, invalid character references, malformed nesting, more than
-one root, depth over 32 and oversized input. It extracts `<ActionResponse>`
-text arguments and UPnP fault codes.
+## Not done
 
-`parse_topology`/`list_outputs` turn `GetZoneGroupState` into selectable
-outputs: a standalone room (`room:<uuid>`) or an existing group
-(`group:<sorted visible member uuids>`). Hidden satellites/subs are excluded.
-Speaker addresses come only from `http://<host>:1400/...` locations. At most
-32 groups / 64 members and 128 KiB of topology are accepted.
+- On-device memory, socket and timing measurements.
+- Testing against real Sonos speakers (DIDL variants, `x-rincon-playlist`
+  queueing, multicast discovery, GENA headers).
+- Streaming-service catalogue search (only speaker Favorites/playlists).
+- PNG and progressive JPEG covers show a placeholder on the display.
 
-`Controller` (injected `SoapTransport` and clock) re-reads topology before
-every action and rejects a room that joined a group or a group whose membership
-changed, instead of redirecting. `play` replaces the queue: clear, enqueue with
-metadata, select the coordinator queue, verify takeover, set `NORMAL` mode, seek
-track 1, play, then read state. Group, TV, line-in and radio URIs are refused
-before any write. It stops at the first rejected or uncertain step, never
-retries, and marks the state uncertain when the queue may have changed.
-`pause`/`resume` target the coordinator. Room volume uses `SetVolume`; group
-volume uses `SnapshotGroupVolume` + `SetGroupVolume` (no per-member fallback;
-a group level is not a per-room ceiling). Only one action runs at a time; a
-concurrent action is refused, not queued. `known_idle` requires a successful
-observation newer than 15 s showing STOPPED, with no pending or uncertain write.
-
-`HttpTransport` (ESP32) posts one request per call to port 1400 with no retry,
-redirect or keep-alive. Connection failure is reported as not sent; anything
-after the body was sent without a complete response is uncertain.
-
-Not implemented yet: wiring into the application/UI, backend selection, SSDP
-discovery, content browsing/DIDL parsing, playable URI resolution, artwork
-fetching, GENA events, child-volume mapping and profile migration. Nothing has
-been tested against a real Sonos speaker.
-
-Run the portable production-core checks after restoring managed components:
+## Tests
 
 ```sh
 python3 tests/sonos_run.py
 ```
 
-The runner compiles the production sources and the actual TJpgDec C source
-with AddressSanitizer/UndefinedBehaviorSanitizer, then uses synthetic fixtures
-only. `make test` includes it. `sonos-cover-large.jpg` and `sonos-cover-odd.jpg`
-are resampled derivatives of the existing four-colour `cover.jpg` fixture
-(1536x1536 and 769x385); no household data or fetched artwork is included.
+Compiles the production sources (and LVGL's TJpgDec) with
+AddressSanitizer/UndefinedBehaviorSanitizer against synthetic fixtures only.
+`make test` includes it.

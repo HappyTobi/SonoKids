@@ -1,6 +1,9 @@
 #pragma once
 
 #include "sonokids/sonos_control.hpp"
+#include "sonokids/sonos_events.hpp"
+#include <atomic>
+#include <thread>
 
 namespace sonokids::sonos {
 
@@ -13,6 +16,36 @@ public:
 
 private:
     int timeout_ms_;
+};
+
+// GENA SUBSCRIBE / renew / UNSUBSCRIBE on speaker port 1400; one request each.
+class HttpEventTransport final : public EventTransport {
+public:
+    SubscribeReply subscribe(const std::string& host, const std::string& path,
+                             const std::string& callback, unsigned timeout_s) override;
+    SubscribeReply renew(const std::string& host, const std::string& path,
+                         const std::string& sid, unsigned timeout_s) override;
+    void unsubscribe(const std::string& host, const std::string& path, const std::string& sid) override;
+};
+
+// Receives GENA NOTIFY requests on a local TCP port, one bounded connection at a
+// time. The handler decides (200 vs 412) after validating source, SID and SEQ.
+class EventListener {
+public:
+    using Handler = std::function<bool(const std::string& remote, const NotifyHead&, const std::string& body)>;
+    static constexpr uint16_t port = 1401;
+    ~EventListener() { stop(); }
+    bool start(Handler);
+    void stop();
+    // This device's station address, for the CALLBACK URL.
+    static bool local_address(std::string& ip);
+
+private:
+    void run();
+    Handler handler_;
+    std::atomic<bool> stop_{false};
+    int socket_ = -1;
+    std::thread thread_;
 };
 
 // Single bounded GET of cover art; no redirects. Callers resolve the URL with

@@ -311,6 +311,9 @@ bool Controller::read_state(const Target& target, std::string& error) {
     const auto& current = transport["CurrentTransportState"];
     std::lock_guard<std::mutex> lock(state_mutex_);
     state_.output_id = target.output.id;
+    state_.host = host;
+    state_.coordinator = target.output.coordinator;
+    state_.group = group;
     state_.connected = true;
     state_.playing = current == "PLAYING";
     state_.paused = current == "PAUSED_PLAYBACK";

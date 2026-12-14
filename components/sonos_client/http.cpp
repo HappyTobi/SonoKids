@@ -1,7 +1,9 @@
 #include "sonokids/sonos_http.hpp"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
+#include <algorithm>
 #include <array>
+#include <cctype>
 
 namespace sonokids::sonos {
 
@@ -62,6 +64,76 @@ HttpReply HttpTransport::post(const SoapRequest& request) {
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
     return reply;
+}
+
+namespace {
+struct GenaHeaders {
+    std::string sid;
+    unsigned timeout_s = 0;
+};
+
+esp_err_t gena_header(esp_http_client_event_t* event) {
+    if (event->event_id != HTTP_EVENT_ON_HEADER || !event->user_data || !event->header_key || !event->header_value)
+        return ESP_OK;
+    auto& headers = *static_cast<GenaHeaders*>(event->user_data);
+    std::string key = event->header_key;
+    for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const std::string value = event->header_value;
+    if (key == "sid" && value.size() <= 128) headers.sid = value;
+    if (key == "timeout" && value.rfind("Second-", 0) == 0 && value.size() <= 17) {
+        const auto digits = value.substr(7);
+        if (!digits.empty() && std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
+            headers.timeout_s = static_cast<unsigned>(std::min<unsigned long>(std::stoul(digits), 86400));
+    }
+    return ESP_OK;
+}
+
+SubscribeReply gena(esp_http_client_method_t method, const std::string& host, const std::string& path,
+                    const std::vector<std::pair<const char*, std::string>>& headers) {
+    SubscribeReply reply;
+    GenaHeaders received;
+    const std::string url = "http://" + host + ":1400" + path;
+    esp_http_client_config_t options{};
+    options.url = url.c_str();
+    options.method = method;
+    options.timeout_ms = 4000;
+    options.disable_auto_redirect = true;
+    options.keep_alive_enable = false;
+    options.event_handler = gena_header;
+    options.user_data = &received;
+    auto* client = esp_http_client_init(&options);
+    if (!client) { reply.error = "Sonos event HTTP allocation failed"; return reply; }
+    for (const auto& header : headers) esp_http_client_set_header(client, header.first, header.second.c_str());
+    const auto result = esp_http_client_perform(client);
+    const int status = esp_http_client_get_status_code(client);
+    esp_http_client_cleanup(client);
+    if (result != ESP_OK || status != 200) {
+        reply.error = "Sonos event subscription failed";
+        return reply;
+    }
+    reply.ok = true;
+    reply.sid = received.sid;
+    reply.timeout_s = received.timeout_s;
+    return reply;
+}
+} // namespace
+
+SubscribeReply HttpEventTransport::subscribe(const std::string& host, const std::string& path,
+                                             const std::string& callback, unsigned timeout_s) {
+    return gena(HTTP_METHOD_SUBSCRIBE, host, path,
+                {{"CALLBACK", "<" + callback + ">"}, {"NT", "upnp:event"}, {"TIMEOUT", "Second-" + std::to_string(timeout_s)}});
+}
+
+SubscribeReply HttpEventTransport::renew(const std::string& host, const std::string& path,
+                                         const std::string& sid, unsigned timeout_s) {
+    auto reply = gena(HTTP_METHOD_SUBSCRIBE, host, path, {{"SID", sid}, {"TIMEOUT", "Second-" + std::to_string(timeout_s)}});
+    if (reply.ok && reply.sid.empty()) reply.sid = sid;
+    if (reply.ok && reply.sid != sid) { reply.ok = false; reply.error = "Sonos replaced the event subscription"; }
+    return reply;
+}
+
+void HttpEventTransport::unsubscribe(const std::string& host, const std::string& path, const std::string& sid) {
+    gena(HTTP_METHOD_UNSUBSCRIBE, host, path, {{"SID", sid}});
 }
 
 bool fetch_image(const std::string& url, size_t limit, std::vector<uint8_t>& bytes, std::string& error) {

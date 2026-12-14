@@ -6,6 +6,7 @@
 #include "sonokids/volume.hpp"
 #include "esp_pthread.h"
 #include "esp_timer.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -71,6 +72,12 @@ public:
         if (esp_pthread_set_cfg(&config) != ESP_OK) return false;
         stop_ = false;
         worker_ = std::thread([this] { run(); });
+        config.stack_size = 6144;
+        config.thread_name = "sonos_events";
+        esp_pthread_set_cfg(&config);
+        // Without the listener, state simply comes from polling.
+        events_ = listener_.start([this](const std::string& remote, const sonos::NotifyHead& head,
+                                         const std::string& body) { return on_event(remote, head, body); });
         esp_pthread_set_cfg(&previous);
         return true;
     }
@@ -79,6 +86,9 @@ public:
         std::lock_guard<std::mutex> lock(lifecycle_);
         stop_ = true;
         if (worker_.joinable()) worker_.join();
+        listener_.stop();
+        events_ = false;
+        subscriptions_.clear();
     }
 
     Status status() override {
@@ -327,6 +337,7 @@ private:
         while (!stop_) {
             const auto config = snapshot();
             const int64_t interval = poll_interval_ms();
+            if (config.output_id.empty()) subscriptions_.clear();
             if (!config.output_id.empty() && now_ms() - last_refresh_ >= interval) {
                 std::unique_lock<std::timed_mutex> io(io_, std::try_to_lock);
                 bool ready;
@@ -345,13 +356,37 @@ private:
                     last_refresh_ = now_ms();
                     io.unlock();
                     if (failures_ >= 3) rediscover();
+                    else if (!failures_) subscribe(config.output_id);
                 }
             }
             std::this_thread::sleep_for(200ms);
         }
     }
 
-    int64_t poll_interval_ms() const { return 5000; }
+    // Healthy event subscriptions only slow polling down: known_idle (and with it
+    // the OTA idle gate) still needs a real poll within Controller::fresh_ms.
+    int64_t poll_interval_ms() const { return events_ && subscriptions_.healthy() ? 12000 : 5000; }
+
+    void subscribe(const std::string& output_id) {
+        std::string ip;
+        const auto state = controller_.state();
+        if (!events_ || state.output_id != output_id || state.host.empty() ||
+            !sonos::EventListener::local_address(ip)) return;
+        subscriptions_.update(output_id, state.host, state.group,
+                              "http://" + ip + ":" + std::to_string(sonos::EventListener::port));
+    }
+
+    bool on_event(const std::string& remote, const sonos::NotifyHead& head, const std::string& body) {
+        const auto hosts = controller_.hosts();
+        if (std::find(hosts.begin(), hosts.end(), remote) == hosts.end()) return false; // Only known speakers.
+        sonos::EventUpdate update;
+        std::string output, error;
+        if (!sonos::parse_notify_body(body, update, error)) return false;
+        if (!subscriptions_.accept(head, output, error)) return false;
+        if (output != snapshot().output_id) return false;
+        controller_.apply_event(output, update);
+        return true;
+    }
 
     // Called with io_ held after a successful poll so rediscovery can verify speakers later.
     void remember_household() {
@@ -387,6 +422,10 @@ private:
 
     sonos::HttpTransport transport_;
     sonos::Controller controller_;
+    sonos::HttpEventTransport event_transport_;
+    sonos::EventSubscriptions subscriptions_{event_transport_, now_ms};
+    sonos::EventListener listener_;
+    std::atomic<bool> events_{false};
     std::timed_mutex io_;
     std::mutex mutex_, lifecycle_;
     Config config_;

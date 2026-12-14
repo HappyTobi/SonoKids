@@ -60,6 +60,28 @@ bool sonokids::sonos::discover_speakers(unsigned timeout_ms, std::vector<Discove
     return true;
 }
 
+std::mutex gena_mutex;
+std::vector<std::string> gena_log;
+int gena_next = 1;
+SubscribeReply HttpEventTransport::subscribe(const std::string& host, const std::string& path,
+                                             const std::string& callback, unsigned) {
+    std::lock_guard<std::mutex> lock(gena_mutex);
+    gena_log.push_back("SUB " + host + path + " " + callback);
+    return {true, "uuid:SUB_" + std::to_string(gena_next++), 300, ""};
+}
+SubscribeReply HttpEventTransport::renew(const std::string&, const std::string&, const std::string& sid, unsigned) {
+    return {true, sid, 300, ""};
+}
+void HttpEventTransport::unsubscribe(const std::string& host, const std::string& path, const std::string& sid) {
+    std::lock_guard<std::mutex> lock(gena_mutex);
+    gena_log.push_back("UNSUB " + host + path + " " + sid);
+}
+EventListener::Handler event_handler;
+bool EventListener::start(Handler handler) { event_handler = std::move(handler); return true; }
+void EventListener::stop() { event_handler = nullptr; }
+bool EventListener::local_address(std::string& ip) { ip = "10.0.0.50"; return true; }
+static size_t gena_count() { std::lock_guard<std::mutex> lock(gena_mutex); return gena_log.size(); }
+
 std::vector<std::string> fetched;
 bool sonokids::sonos::fetch_image(const std::string& url, size_t limit, std::vector<uint8_t>& bytes, std::string&) {
     fetched.push_back(url);
@@ -214,6 +236,7 @@ int main() {
 
     {
         // The saved speaker moved: polling fails, rediscovery adopts only same-household speakers.
+        transport_state = "STOPPED";
         auto moved = info.create();
         Config saved;
         saved.backend = "sonos";
@@ -233,7 +256,31 @@ int main() {
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
         }
         assert(moved->status().connected && discoveries == 2);
+        // Events: the worker subscribes at the group coordinator with this device's callback.
+        for (int i = 0; i < 40 && gena_count() < 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        {
+            std::lock_guard<std::mutex> lock(gena_mutex);
+            assert(gena_log.size() == 2 &&
+                   gena_log[0] == "SUB 10.0.0.12/MediaRenderer/AVTransport/Event http://10.0.0.50:1401/sonos/av" &&
+                   gena_log[1] == "SUB 10.0.0.12/MediaRenderer/GroupRenderingControl/Event http://10.0.0.50:1401/sonos/grc");
+        }
+        assert(event_handler && !moved->status().playing);
+        const std::string playing = "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property><LastChange>" +
+            xml_escape("<Event><InstanceID val=\"0\"><TransportState val=\"PLAYING\"/></InstanceID></Event>") +
+            "</LastChange></e:property></e:propertyset>";
+        NotifyHead head{"/sonos/av", "uuid:SUB_1", 0, playing.size()};
+        assert(!event_handler("10.0.0.99", head, playing)); // Not a known speaker.
+        assert(event_handler("10.0.0.12", head, playing) && moved->status().playing && !moved->status().known_idle);
+        assert(!event_handler("10.0.0.12", head, playing)); // Replayed SEQ 0 is a gap.
+        const std::string volume = "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property>"
+            "<GroupVolume>33</GroupVolume></e:property></e:propertyset>";
+        NotifyHead volume_head{"/sonos/grc", "uuid:SUB_2", 0, volume.size()};
+        assert(event_handler("10.0.0.12", volume_head, volume) && moved->status().volume == 33);
         moved->stop();
+        {
+            std::lock_guard<std::mutex> lock(gena_mutex);
+            assert(gena_log.size() == 4 && gena_log[2].rfind("UNSUB 10.0.0.12", 0) == 0); // Stop unsubscribes.
+        }
         std::lock_guard<std::mutex> lock(speaker_mutex);
         for (const auto& call : calls) assert(call.host != "10.0.0.66" && call.host != "10.0.0.67");
         inject = nullptr;
