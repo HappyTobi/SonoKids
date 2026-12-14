@@ -1,12 +1,16 @@
 #include "sonokids/artwork_scaled.hpp"
 #include "sonokids/sonos_content.hpp"
 #include "sonokids/sonos_content.hpp"
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <jpeglib.h>
 
 using namespace sonokids::sonos;
 using namespace sonokids::cover;
@@ -92,6 +96,48 @@ std::vector<uint8_t> read(const char* path) {
     return {std::istreambuf_iterator<char>(input), {}};
 }
 
+void progressive_artwork() {
+    jpeg_compress_struct encoder{};
+    jpeg_error_mgr errors{};
+    encoder.err = jpeg_std_error(&errors);
+    jpeg_create_compress(&encoder);
+    unsigned char* compressed = nullptr;
+    unsigned long length = 0;
+    jpeg_mem_dest(&encoder, &compressed, &length);
+    encoder.image_width = encoder.image_height = 640;
+    encoder.input_components = 3;
+    encoder.in_color_space = JCS_RGB;
+    jpeg_set_defaults(&encoder);
+    jpeg_simple_progression(&encoder);
+    jpeg_start_compress(&encoder, TRUE);
+    std::array<uint8_t, 640 * 3> row{};
+    for (size_t x = 0; x < 640; ++x) row[x * 3 + (x < 320 ? 0 : 2)] = 255;
+    while (encoder.next_scanline < encoder.image_height) {
+        JSAMPROW pixels = row.data();
+        jpeg_write_scanlines(&encoder, &pixels, 1);
+    }
+    jpeg_finish_compress(&encoder);
+    std::vector<uint8_t> jpeg(compressed, compressed + length);
+    std::free(compressed);
+    jpeg_destroy_compress(&encoder);
+
+    std::vector<uint8_t> rgb;
+    ArtworkInfo info;
+    std::string error;
+    assert(decode_artwork(jpeg, rgb, info, error) && info.progressive && info.width == 160 && info.height == 160);
+    assert(rgb.size() == 160 * 160 * 3 && rgb[2] > 240 && rgb[0] < 15);
+    assert(rgb[159 * 3] > 240 && rgb[159 * 3 + 2] < 15);
+    auto oversized = jpeg;
+    const std::array<uint8_t, 2> marker{0xff, 0xc2};
+    const auto frame = std::search(oversized.begin(), oversized.end(), marker.begin(), marker.end());
+    assert(oversized.end() - frame > 8);
+    frame[7] = 3;
+    frame[8] = 1; // 769 px, beyond the progressive memory budget.
+    assert(!decode_artwork(oversized, rgb, info, error) && rgb.empty());
+    jpeg.erase(jpeg.begin() + jpeg.size() / 2, jpeg.end() - 2);
+    assert(!decode_artwork(jpeg, rgb, info, error) && rgb.empty() && !error.empty());
+}
+
 void artwork(const char* path, unsigned source_width, unsigned source_height, unsigned step) {
     const auto jpeg = read(path);
     std::vector<uint8_t> rgb;
@@ -172,5 +218,6 @@ int main(int argc, char** argv) {
     artwork(argv[1], 160, 160, 1);
     artwork(argv[2], 1536, 1536, 8);
     artwork(argv[3], 769, 385, 8);
+    progressive_artwork();
     std::cout << "Native content identities, read-only Browse encoding and bounded JPEG sampling passed\n";
 }

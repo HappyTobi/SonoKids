@@ -2,7 +2,7 @@
 
 # Sonokids
 
-**A touchscreen music player for kids, powered by Music Assistant.**
+**A touchscreen music remote for kids that works with Music Assistant or directly with Sonos.**
 
 > [!TIP]
 > **[Visit the Sonokids website and browser installer](https://happytobi.github.io/SonoKids/)**
@@ -14,9 +14,16 @@ choose a favourite cover, press play or pause, and adjust the volume. Parents
 choose the available music and the speaker from a webpage hosted directly on
 the display.
 
-The ESP32 is a **remote control, not an audio player**. Music Assistant handles
-your music services, accounts, queues and streaming to speakers. No additional
-Sonokids server, Home Assistant automation or direct Spotify integration is needed.
+The ESP32 is a **remote control, not an audio player**. Choose one backend on
+the parent page. Your Music Assistant server or Sonos system handles playback
+and streaming; no extra Sonokids server is needed.
+
+| Backend | What parents can add to the shelf | What you need |
+|---|---|---|
+| **Music Assistant** | Tracks, albums and playlists from your library and connected music services | A Music Assistant server, an access token and a configured player |
+| **Sonos (direct)** | Playable favourites and saved playlists from your Sonos system; no direct streaming-service search | A Sonos speaker on the same local network; no Music Assistant server or token |
+
+Switching backends preserves each backend's shelf and selected output.
 
 > **Development firmware.** The parent webpage uses HTTP without a login.
 > Anyone who can reach the device can control it and change its settings.
@@ -59,12 +66,14 @@ synthetic settings. No household data is shown.
 
 Open the device's webpage from a phone or computer on the same network:
 
-- Connect to Music Assistant and select **one existing speaker or group**.
+- Choose Music Assistant or Sonos and select **one existing speaker or group**.
   Existing group members are shown; Sonokids does not create or edit groups.
-- Search connected provider catalogues or browse the saved Music Assistant
-  library for tracks, albums and playlists, with cover previews.
+- Search connected provider catalogues in Music Assistant, or browse Sonos
+  favourites and saved playlists. Save streaming items in the Sonos app first
+  when using the direct backend. Radio stations and shortcuts cannot be added
+  from Sonos.
 - Add, remove, reorder and rename favourites without changing their canonical
-  Music Assistant identity.
+  identity on the selected backend.
 - Set the child volume limit, awake brightness and screen rotation in
   **90-degree steps**; touch controls rotate with the display.
 - Scan nearby **2.4 GHz Wi-Fi** networks and see signal strength before saving.
@@ -79,13 +88,13 @@ Emoji, CJK and universal Unicode coverage are not included.
 
 ```text
 Child touch display ─┐
-                    ├─ Sonokids on ESP32 ── Music Assistant ── Speaker or group
+                    ├─ Sonokids on ESP32 ── Music Assistant OR direct Sonos ── Speaker or group
 Parent web browser ─┘
 ```
 
-Music providers and speaker protocols remain entirely in Music Assistant.
-For example, Spotify needs to be configured there, and HomePod/AirPlay support
-depends on the players exposed by your Music Assistant installation.
+When using Music Assistant, configure services such as Spotify there.
+HomePod/AirPlay support depends on the players exposed by your Music Assistant
+installation. Direct Sonos controls existing Sonos rooms and groups over the LAN.
 
 Disconnected actions are not queued for later. Playback commands with an
 uncertain outcome are never automatically replayed. Preparing a playlist or
@@ -94,9 +103,9 @@ group can take time; playback acknowledgement has a 60-second timeout.
 The volume limit applies to **volume commands from the child display**, not
 as a global speaker limit. With a 30% limit, child 50% requests speaker 15%,
 and child 100% requests speaker 30%. Saving a limit does not change the live
-volume; other Music Assistant clients can still change it independently.
+volume; other controllers can still change it independently.
 The slider sends its final value 1.5 seconds after adjustment; +/- is immediate.
-Groups use Music Assistant's group-volume API when supported.
+Groups use the selected backend's group-volume control when supported.
 
 ## Hardware
 
@@ -112,12 +121,11 @@ board family:
 | PSRAM | 8 MB, octal |
 | Network | 2.4 GHz Wi-Fi |
 | Development connection | USB-to-UART for flashing and serial logs |
-| Audio output | An existing Music Assistant speaker or group on your network |
+| Audio output | An existing speaker or group exposed by Music Assistant or Sonos |
 
-You also need stable power, a data-capable USB connection and a running
-[Music Assistant](https://www.music-assistant.io/) server with an access token,
-music sources and at least one configured player. No local DAC, amplifier or
-speaker is required on the ESP32.
+You also need stable power, a data-capable USB connection and either a running
+[Music Assistant](https://www.music-assistant.io/) setup or a Sonos system on
+your network. No local DAC, amplifier or speaker is required on the ESP32.
 
 **Check the actual board revision before flashing or wiring anything.**
 Similar-looking boards can use different pins, panels and timings.
@@ -192,9 +200,10 @@ repository secret. Never flash the factory image over an OTA application slot.
    using password **0000000000**.
 3. Open **http://192.168.4.1**. Scan/select your home Wi-Fi and save its
    credentials. Reconnect your browser to the home network when the device joins.
-4. Open the device's HTTP address shown during setup. Enter the **direct Music
-   Assistant API URL** and token, save, then test the connection. Do not use a
-   Home Assistant ingress URL.
+4. Open the device's HTTP address shown during setup and choose **Play music
+   through**. For Music Assistant, enter its **direct API URL** (not Home
+   Assistant ingress) and token. For Sonos, select **Find speakers** or enter a
+   speaker's IP address. Save and test the connection.
 5. Select one speaker or group, add favourites to the music shelf, and set the
    child volume limit, brightness and orientation.
 
@@ -231,8 +240,8 @@ than the running firmware.
   Provider, player and group capabilities depend on your server.
 - Named catalogue searches return up to 12 matches; refine the search for more
   specific results. Empty searches page through saved library items.
-- Music Assistant supplies the audio and covers; this is not an offline player.
-  Curated settings remain stored when Wi-Fi or Music Assistant is unavailable.
+- The selected backend supplies the audio and covers; this is not an offline player.
+  Curated settings are retained if Wi-Fi or the backend becomes unavailable.
 - Secure boot and flash/NVS encryption are not enabled. Physical flash reads
   can reveal saved credentials; no eFuses are burned automatically.
 - HTTP parent configuration transmits entered credentials without encryption.
@@ -269,3 +278,4 @@ Sonokids code is licensed under the [Apache License 2.0](LICENSE).
 Third-party components retain their own licenses. The bundled generated
 Montserrat fonts are distributed under the
 [SIL Open Font License 1.1](components/ui/fonts/OFL.txt).
+This software is based in part on the work of the Independent JPEG Group.

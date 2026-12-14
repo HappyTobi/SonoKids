@@ -34,6 +34,15 @@ addEventListener('load', () => setTimeout(() => {
       assert(box.height >= 44 && box.left >= 0 && box.right <= innerWidth,
         'Navigation and hero actions need accessible, in-viewport touch targets');
     }
+    const backends = [...document.querySelectorAll('.hero .backend-options dt')];
+    assert(backends.map(name => name.textContent.trim()).join('|') === 'Music Assistant|Sonos',
+      'Both supported backends should be named in the hero');
+    const actions = document.querySelector('.hero-actions').getBoundingClientRect();
+    for (const name of backends) {
+      const box = name.parentElement.getBoundingClientRect();
+      assert(box.width > 0 && box.left >= 0 && box.right <= innerWidth && box.bottom <= actions.top,
+        'Each backend card should fit in the viewport before the install action');
+    }
     const installer = document.getElementById('installer');
     const ack = document.getElementById('acknowledge');
     assert(!ack.checked && installer.hidden, 'Factory installation must start gated');

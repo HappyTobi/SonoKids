@@ -3,6 +3,7 @@
 #include "sonokids/sonos_control.hpp"
 #include "sonokids/sonos_discovery.hpp"
 #include "sonokids/sonos_http.hpp"
+#include "sonokids/sonos_xml.hpp"
 #include "sonokids/volume.hpp"
 #include "esp_pthread.h"
 #include "esp_timer.h"
@@ -19,6 +20,15 @@ using namespace std::chrono_literals;
 int64_t now_ms() { return esp_timer_get_time() / 1000; }
 constexpr size_t artwork_limit = 256 * 1024;
 constexpr unsigned discovery_ms = 2500;
+constexpr int name_timeout_ms = 400;
+constexpr int64_t name_budget_ms = 2500;
+constexpr size_t name_reply_limit = 4096;
+
+std::string fold_title(std::string text) {
+    for (auto& ch : text)
+        if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+    return text;
+}
 
 struct SourceSpec {
     const char* id;
@@ -140,23 +150,29 @@ public:
         page = {};
         const auto* spec = find_spec(source);
         if (!spec) { error = "Unknown Sonos source"; return false; }
-        if (!search.empty() && spec->source != sonos::ContentSource::library) {
-            error = "Only the Sonos music library can be searched"; return false;
-        }
+        const bool library_search = !search.empty() && spec->source == sonos::ContentSource::library;
+        const auto title_filter = library_search ? std::string{} : fold_title(search);
         std::string household;
         if (!current_household(household, error)) return false;
         sonos::MediaReference ref{household, spec->source,
-                                  search.empty() ? spec->root : sonos::search_object(spec->root, search)};
+                                  library_search ? sonos::search_object(spec->root, search) : spec->root};
         sonos::Controller::BrowseResult result;
         if (!read([&] { return controller_.browse(ref, false, offset, limit, result, error); }, error)) return false;
+        const auto next_offset = offset + static_cast<unsigned>(result.entries.size());
+        if (result.entries.empty() && next_offset < result.total) {
+            error = "Sonos browse did not advance";
+            return false;
+        }
         for (const auto& entry : result.entries) {
+            if (!title_filter.empty() && fold_title(entry.title).find(title_filter) == std::string::npos) continue;
             const auto type = sonos::media_type_of(entry);
             if (type.empty() || entry.title.empty()) continue; // Stations, shortcuts, unsupported items.
             Tile tile;
             if (!make_tile(household, spec->source, entry, type, tile)) continue;
             page.items.push_back(std::move(tile));
         }
-        page.has_more = offset + result.entries.size() < result.total;
+        page.has_more = next_offset < result.total;
+        if (page.has_more) page.next_offset = next_offset;
         return true;
     }
 
@@ -256,11 +272,31 @@ public:
         return true;
     }
 
-    bool discover(std::vector<std::string>& hosts, std::string& error) override {
-        hosts.clear();
+    bool discover(std::vector<DiscoveredDevice>& devices, std::string& error) override {
+        devices.clear();
         std::vector<sonos::DiscoveredSpeaker> found;
         if (!sonos::discover_speakers(discovery_ms, found, error)) return false;
-        for (const auto& speaker : found) hosts.push_back(speaker.host);
+        const auto deadline = now_ms() + name_budget_ms;
+        const std::string action = "GetZoneAttributes";
+        const std::string service = "urn:schemas-upnp-org:service:DeviceProperties:1";
+        const auto body = sonos::soap_envelope(service, action, {});
+        devices.reserve(found.size());
+        for (const auto& speaker : found) {
+            auto& device = devices.emplace_back(DiscoveredDevice{speaker.host, {}});
+            const auto remaining = deadline - now_ms();
+            if (remaining <= 0) continue;
+            sonos::HttpTransport probe(static_cast<int>(std::min<int64_t>(remaining, name_timeout_ms)));
+            const auto reply = probe.post({speaker.host, "/DeviceProperties/Control", service, action,
+                                           body, false, name_reply_limit});
+            if (reply.kind != sonos::HttpReply::Kind::response || reply.status != 200) continue;
+            std::map<std::string, std::string> attributes;
+            std::string fault, parse_error;
+            if (sonos::soap_response(reply.body, action, name_reply_limit, attributes, fault, parse_error) ==
+                sonos::SoapParse::response) {
+                const auto name = attributes.find("CurrentZoneName");
+                if (name != attributes.end()) device.name = std::move(name->second);
+            }
+        }
         return true;
     }
 
@@ -444,8 +480,8 @@ private:
 BackendInfo sonos_info() {
     return {
         {"sonos", "Sonos",
-         {{"favorites", "Sonos favourites", false},
-          {"sonos_playlists", "Sonos playlists", false},
+         {{"favorites", "Sonos favourites", true},
+          {"sonos_playlists", "Sonos playlists", true},
           {"album", "Library albums", true},
           {"track", "Library tracks", true},
           {"playlist", "Library playlists", true}},

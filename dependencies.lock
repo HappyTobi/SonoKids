@@ -9,6 +9,16 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.4.0
+  espressif/libjpeg-turbo:
+    component_hash: a146e0e06b3a978454804dfa34bc4dfc0165bdf80ad33ca358a3a7f393745a0e
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 3.2.0~1
   espressif/mdns:
     component_hash: 7fd79958fd0b9a4917ee4f50141fe29c902c02d1a1feb1d6751276049b186d6b
     dependencies:
@@ -32,9 +42,10 @@ dependencies:
     version: 9.2.2
 direct_dependencies:
 - espressif/esp_websocket_client
+- espressif/libjpeg-turbo
 - espressif/mdns
 - idf
 - lvgl/lvgl
-manifest_hash: 2d7fed9ab6027eea865b6e0902461be6277f1090e26e141e5bc6711c9ad8e435
+manifest_hash: 6289d9dff76231cad1e414ba85990021d246500955c46f150cd56b8e75cb4579
 target: esp32s3
 version: 2.0.0

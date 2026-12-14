@@ -1,7 +1,12 @@
 #include "sonokids/artwork_scaled.hpp"
 #include "src/libs/tjpgd/tjpgd.h"
 #include <algorithm>
+#include <csetjmp>
+#include <cstdio>
 #include <cstring>
+#include <jpeglib.h>
+#include <memory>
+#include <new>
 
 namespace sonokids::cover {
 namespace {
@@ -37,6 +42,63 @@ int write_rgb(JDEC* decoder, void* pixels, JRECT* area) {
                         source + (y - area->top) * stride + (x - area->left) * 3, 3);
     return 1;
 }
+
+struct ProgressiveDecode {
+    jpeg_decompress_struct decoder{};
+    jpeg_error_mgr errors{};
+    jpeg_progress_mgr progress{};
+    std::jmp_buf fail;
+};
+
+void jpeg_failed(j_common_ptr decoder) {
+    std::longjmp(static_cast<ProgressiveDecode*>(decoder->client_data)->fail, 1);
+}
+
+void jpeg_message(j_common_ptr decoder, int level) {
+    if (level < 0) jpeg_failed(decoder);
+}
+
+void jpeg_progress(j_common_ptr decoder) {
+    if (reinterpret_cast<j_decompress_ptr>(decoder)->input_scan_number > 32) jpeg_failed(decoder);
+}
+
+bool decode_progressive(const std::vector<uint8_t>& jpeg, std::vector<uint8_t>& rgb, const ArtworkInfo& info) {
+    // Keep mutable JPEG state off the stack across libjpeg's error jump.
+    auto state = std::unique_ptr<ProgressiveDecode>(new (std::nothrow) ProgressiveDecode);
+    if (!state) return false;
+    auto& decoder = state->decoder;
+    decoder.err = jpeg_std_error(&state->errors);
+    decoder.err->error_exit = jpeg_failed;
+    decoder.err->emit_message = jpeg_message;
+    decoder.client_data = state.get();
+    if (setjmp(state->fail)) {
+        jpeg_destroy_decompress(&decoder);
+        return false;
+    }
+    jpeg_create_decompress(&decoder);
+    decoder.mem->max_memory_to_use = 3 * 1024 * 1024;
+    state->progress.progress_monitor = jpeg_progress;
+    decoder.progress = &state->progress;
+    jpeg_mem_src(&decoder, jpeg.data(), jpeg.size());
+    bool ok = jpeg_read_header(&decoder, TRUE) == JPEG_HEADER_OK && decoder.progressive_mode &&
+              decoder.image_width == info.source_width && decoder.image_height == info.source_height;
+    if (ok) {
+        decoder.scale_num = 1;
+        decoder.scale_denom = info.sample_step;
+        decoder.out_color_space = JCS_EXT_BGR;
+        decoder.do_fancy_upsampling = FALSE;
+        jpeg_calc_output_dimensions(&decoder);
+        ok = decoder.output_width == info.width && decoder.output_height == info.height &&
+             decoder.out_color_components == 3 && jpeg_start_decompress(&decoder);
+        while (ok && decoder.output_scanline < decoder.output_height) {
+            JSAMPROW row = rgb.data() + size_t(decoder.output_scanline) * info.width * 3;
+            ok = jpeg_read_scanlines(&decoder, &row, 1) == 1;
+        }
+        ok = ok && jpeg_finish_decompress(&decoder);
+    }
+    jpeg_destroy_decompress(&decoder);
+    return ok;
+}
 }
 
 bool inspect_artwork(const std::vector<uint8_t>& jpeg, ArtworkInfo& info, std::string& error) {
@@ -56,7 +118,7 @@ bool inspect_artwork(const std::vector<uint8_t>& jpeg, ArtworkInfo& info, std::s
         const size_t length = (size_t(jpeg[pos]) << 8) | jpeg[pos + 1];
         if (length < 2 || length > jpeg.size() - pos || pos > 16384 || length > 16384 - pos)
             return fail("Native JPEG header exceeds its bounds");
-        if (marker == 0xc0) {
+        if (marker == 0xc0 || marker == 0xc2) {
             if (frame || length < 11 || jpeg[pos + 2] != 8 ||
                 (jpeg[pos + 7] != 1 && jpeg[pos + 7] != 3) ||
                 length != size_t(8 + 3 * jpeg[pos + 7]))
@@ -66,9 +128,13 @@ bool inspect_artwork(const std::vector<uint8_t>& jpeg, ArtworkInfo& info, std::s
             if (!candidate.source_width || !candidate.source_height ||
                 candidate.source_width > artwork_source_limit || candidate.source_height > artwork_source_limit)
                 return fail("Native JPEG dimensions exceed 1536 pixels");
+            candidate.progressive = marker == 0xc2;
+            if (candidate.progressive && (candidate.source_width > artwork_progressive_limit ||
+                                          candidate.source_height > artwork_progressive_limit))
+                return fail("Progressive cover dimensions exceed 768 pixels");
             frame = true;
         } else if (marker >= 0xc1 && marker <= 0xcf && marker != 0xc4) {
-            return fail("Native cover requires baseline JPEG, not progressive or arithmetic JPEG");
+            return fail("Unsupported native JPEG coding");
         } else if (marker == 0xda) {
             if (!frame || length < 6 || length != size_t(6 + 2 * jpeg[pos + 2]))
                 return fail("Invalid native JPEG scan");
@@ -93,6 +159,13 @@ bool decode_artwork(const std::vector<uint8_t>& jpeg, std::vector<uint8_t>& rgb,
     rgb.clear();
     if (!inspect_artwork(jpeg, info, error)) return false;
     rgb.resize(size_t(info.width) * info.height * 3);
+    if (info.progressive) {
+        if (decode_progressive(jpeg, rgb, info)) return true;
+        rgb.clear();
+        info = {};
+        error = "Progressive cover decoding failed";
+        return false;
+    }
     Decode state{jpeg, rgb, info};
     std::vector<uint8_t> work(4096);
     JDEC decoder{};

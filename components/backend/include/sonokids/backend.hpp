@@ -33,8 +33,8 @@ public:
     virtual bool child_volume(unsigned percent, std::string& error, const std::string& expected_output) = 0;
     // Bounded JPEG/PNG bytes for a tile image previously returned by this backend.
     virtual bool artwork(const Tile&, std::vector<uint8_t>& bytes, std::string& error) = 0;
-    virtual bool discover(std::vector<std::string>& hosts, std::string& error) {
-        (void)hosts;
+    virtual bool discover(std::vector<DiscoveredDevice>& devices, std::string& error) {
+        (void)devices;
         error = "Discovery is not supported by this backend";
         return false;
     }

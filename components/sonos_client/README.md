@@ -29,9 +29,12 @@ The scaled cover decoder moved to `components/artwork/scaled.cpp`.
   step marks the queue state unknown.
 - Volume is one call for the backend: a room uses `SetVolume`, a group uses
   `SnapshotGroupVolume` + `SetGroupVolume`.
-- Browsable sources: Favorites, Sonos playlists, and the local music library
-  (albums, tracks, playlists, searchable). Stations, shortcuts and audiobooks
-  are rejected.
+- Browse all playable Favorites in one parent-page list or filter them by title.
+  Saved Sonos playlists remain paginated, with a title filter per page. The
+  Sonos-indexed local music library (albums, tracks, playlists) remains
+  supported by the backend but is not shown in the parent dropdown.
+  To add streaming music, save a supported item in the Sonos app first.
+  Stations, shortcuts and audiobooks are rejected.
 - Covers: speaker `/getaa` paths only from known speakers on port 1400, or
   HTTPS without credentials; JPEG/PNG only.
 - Events update displayed state but never count as a fresh observation, so the
@@ -43,7 +46,9 @@ The scaled cover decoder moved to `components/artwork/scaled.cpp`.
 - Testing against real Sonos speakers (DIDL variants, `x-rincon-playlist`
   queueing, multicast discovery, GENA headers).
 - Streaming-service catalogue search (only speaker Favorites/playlists).
-- PNG and progressive JPEG covers show a placeholder on the display.
+- The display decodes baseline JPEG covers up to 1536 pixels per side and
+  progressive JPEG covers up to 768 pixels per side. PNG and JPEGs beyond the
+  device's decode limits still show a placeholder.
 
 ## Tests
 

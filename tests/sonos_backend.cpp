@@ -101,7 +101,12 @@ HttpReply HttpTransport::post(const SoapRequest& request) {
     const auto& a = request.action;
     if (a == "GetZoneGroupState") reply.body = response(a, {{"ZoneGroupState", topology}});
     else if (a == "GetHouseholdID") reply.body = response(a, {{"CurrentHouseholdID", household_id}});
-    else if (a == "Browse") {
+    else if (a == "GetZoneAttributes") {
+        assert(request.path == "/DeviceProperties/Control" && !request.mutation);
+        if (request.host == "10.0.0.12") reply.body = response(a, {{"CurrentZoneName", "Kitchen & Dining"}});
+        else if (request.host == "10.0.0.66") reply.body = response(a);
+        else reply.kind = HttpReply::Kind::no_response;
+    } else if (a == "Browse") {
         const bool metadata = request.body.find("BrowseMetadata") != std::string::npos;
         std::string items = metadata ? favorite_item("FV:2/1", "object.container.album.musicAlbum", album_res)
             : favorite_item("FV:2/1", "object.container.album.musicAlbum", album_res) +
@@ -151,12 +156,15 @@ int main() {
     assert(backend->test_connection(error));
 
     LibraryPage page;
-    assert(!backend->browse("favorites", "x", 0, 12, page, error)); // Favourites are not searchable.
     assert(backend->browse("favorites", "", 0, 12, page, error));
     assert(page.items.size() == 1 && page.has_more); // The radio station is never offered.
     Tile tile = page.items[0];
     assert(tile.id.rfind("sonos:", 0) == 0 && tile.media_type == "album" && tile.title == "Gute Nacht" &&
            tile.uri.rfind("sonos-content://Sonos_hh1/favorites/", 0) == 0 && tile.image == "/getaa?s=1&u=FV:2/1");
+    assert(backend->browse("favorites", "NACHT", 0, 12, page, error));
+    assert(page.items.size() == 1 && page.items.front().uri == tile.uri && page.has_more);
+    assert(backend->browse("favorites", "other title", 0, 12, page, error));
+    assert(page.items.empty() && page.has_more && page.next_offset == 2);
     Tile forged = tile;
     forged.media_type = "track";
     assert(!backend->validate_tile(forged, error));
@@ -231,11 +239,15 @@ int main() {
     assert(!backend->play_tile(tile.id, error) && count("RemoveAllTracksFromQueue") == removes);
     inject = nullptr;
 
-    std::vector<std::string> hosts;
-    assert(backend->discover(hosts, error) && hosts.size() == 3 && discoveries == 1);
+    std::vector<DiscoveredDevice> devices;
+    assert(backend->discover(devices, error) && devices.size() == 3 && discoveries == 1);
+    assert(devices[0].host == "10.0.0.12" && devices[0].name == "Kitchen & Dining");
+    assert(devices[1].host == "10.0.0.66" && devices[1].name.empty()); // No name returned.
+    assert(devices[2].host == "10.0.0.67" && devices[2].name.empty()); // Name lookup timed out.
 
     {
         // The saved speaker moved: polling fails, rediscovery adopts only same-household speakers.
+        const auto first_rediscovery_call = calls.size();
         transport_state = "STOPPED";
         auto moved = info.create();
         Config saved;
@@ -284,7 +296,10 @@ int main() {
             assert(gena_log.size() == 4 && gena_log[2].rfind("UNSUB 10.0.0.12", 0) == 0); // Stop unsubscribes.
         }
         std::lock_guard<std::mutex> lock(speaker_mutex);
-        for (const auto& call : calls) assert(call.host != "10.0.0.66" && call.host != "10.0.0.67");
+        for (auto call = calls.begin() + first_rediscovery_call; call != calls.end(); ++call) {
+            assert(call->host != "10.0.0.66" && call->host != "10.0.0.67");
+            assert(call->action != "GetZoneAttributes");
+        }
         inject = nullptr;
     }
 

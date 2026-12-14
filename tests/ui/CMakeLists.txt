@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 project(sonokids_ui_tests LANGUAGES C CXX ASM)
+find_package(JPEG REQUIRED)
 set(LV_CONF_PATH "${CMAKE_CURRENT_SOURCE_DIR}/lv_conf.h" CACHE STRING "" FORCE)
 set(LV_CONF_BUILD_DISABLE_EXAMPLES ON CACHE BOOL "" FORCE)
 set(LV_CONF_BUILD_DISABLE_DEMOS ON CACHE BOOL "" FORCE)
@@ -18,4 +19,4 @@ add_executable(ui_interaction_tests ../ui_interact.cpp ../../components/ui/ui.cp
 target_include_directories(ui_interaction_tests PRIVATE support ../../components/model/include
     ../../components/ui/include ../../components/artwork/include ../../components/board/include)
 target_compile_features(ui_interaction_tests PRIVATE cxx_std_17)
-target_link_libraries(ui_interaction_tests PRIVATE lvgl)
+target_link_libraries(ui_interaction_tests PRIVATE lvgl JPEG::JPEG)

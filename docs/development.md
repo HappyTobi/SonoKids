@@ -97,7 +97,13 @@ python3 tools/mock_sonos.py --host <mac-lan-ip> --allow-network-bind --ssdp
 ```
 
 Select the Sonos backend on the parent page and enter the same address (or use
-"Find speakers"). Port 1400 is fixed by the Sonos protocol.
+"Find speakers" and choose "Mock Kinderzimmer"). The dropdown shows the room
+name and address when available, or just the address if the name lookup fails.
+Port 1400 is fixed by the Sonos protocol.
+
+The native cover host tests link against libjpeg-turbo (`libjpeg-dev` in the
+devcontainer). For Homebrew's keg-only `jpeg-turbo`, run
+`JPEG_ROOT="$(brew --prefix jpeg-turbo)" make test`.
 
 ## Measurement build
 

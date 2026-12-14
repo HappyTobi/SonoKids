@@ -7,6 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 LVGL = ROOT / "managed_components/lvgl__lvgl"
+JPEG_ROOT = os.environ.get("JPEG_ROOT")
 if not (LVGL / "src/libs/tjpgd/tjpgd.c").is_file():
     raise SystemExit("Native artwork tests require pinned managed components restored by idf.py build")
 
@@ -21,9 +22,11 @@ with tempfile.TemporaryDirectory(prefix="sonokids-native-") as directory:
                     "-Wall", "-Wextra", "-Werror", *flags,
                     "-I" + str(ROOT / "components/sonos_client/include"),
                     "-I" + str(ROOT / "components/artwork/include"),
+                    *([f"-I{JPEG_ROOT}/include"] if JPEG_ROOT else []),
                     str(ROOT / "components/sonos_client/content.cpp"),
                     str(ROOT / "components/artwork/scaled.cpp"),
                     str(ROOT / "tests/sonos_core.cpp"), str(build / "tjpgd.o"),
+                    *([f"-L{JPEG_ROOT}/lib"] if JPEG_ROOT else []), "-ljpeg",
                     "-o", str(build / "native")], check=True)
     subprocess.run([str(build / "native"), str(ROOT / "tests/fixtures/cover.jpg"),
                     str(ROOT / "tests/fixtures/sonos-cover-large.jpg"),

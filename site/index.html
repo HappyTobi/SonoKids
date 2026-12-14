@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="A little music shelf for little listeners. Discover Sonokids and install the Music Assistant touchscreen remote on your ESP32 display.">
+  <meta name="description" content="A little music shelf for little listeners. Install Sonokids, an ESP32 touchscreen remote for Music Assistant or direct Sonos.">
   <title>Install Sonokids</title>
   <link rel="icon" href="images/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
@@ -28,12 +28,23 @@
       <p class="lead">Their favourite songs and stories. One happy little screen.
         A touchscreen music remote that lets kids choose what to play,
         while you choose what belongs on their shelf.</p>
+      <h2 class="eyebrow backend-heading" id="backends-heading">Choose how Sonokids plays</h2>
+      <dl class="backend-options" aria-labelledby="backends-heading">
+        <div>
+          <dt>Music Assistant</dt>
+          <dd>Search your library and connected music services.</dd>
+        </div>
+        <div>
+          <dt>Sonos</dt>
+          <dd>Play Sonos favourites and playlists. No Music Assistant server needed.</dd>
+        </div>
+      </dl>
       <div class="hero-actions">
         <a class="button" href="#installation">Install Sonokids <span aria-hidden="true">&rarr;</span></a>
         <a class="text-link" href="#experience">Meet the player <span aria-hidden="true">&darr;</span></a>
       </div>
       <ul class="tags" aria-label="Project essentials">
-        <li>ESP32-S3 display</li><li>Music Assistant</li><li>Open source</li>
+        <li>ESP32-S3 display</li><li>Open source</li>
       </ul>
     </div>
     <figure class="hero-preview">
@@ -58,8 +69,9 @@
           Choose one speaker or group, set the child's volume range and adjust
           the screen.</p></article>
       <article><span class="feature-number">03</span><h3>Your music, already at home</h3>
-        <p>Music Assistant handles music services and streams to your speakers.
-          Sonokids is the remote: no extra Sonokids server or audio hardware needed.</p></article>
+        <p>Use your existing Music Assistant or Sonos setup. Sonokids remembers
+          the shelf and selected speaker or group for each, so switching keeps
+          your choices intact.</p></article>
     </div>
     <div class="previews">
       <figure><img src="images/display-shelf.png" width="480" height="480" loading="lazy"
@@ -70,7 +82,7 @@
         <figcaption><span class="preview-label">THE PLAYER</span> One tap to their happy place.</figcaption></figure>
     </div>
     <p class="demo-note">Real application screenshots with original, illustrated demo playlists.
-      No music is included; add favourites from your own Music Assistant library.</p>
+      No music is included; add favourites from your Music Assistant or Sonos system.</p>
   </section>
   <section class="install-panel" id="installation">
     <div class="section-heading">
@@ -85,7 +97,7 @@
       <li>Use a desktop Chrome or Edge browser that supports Web Serial, a USB data cable
         and stable power. Close other serial monitors before connecting.</li>
       <li><strong>Back up the complete vendor flash first.</strong> This factory installer
-        erases the entire device, including Wi-Fi, Music Assistant credentials and favourites.
+        erases the entire device, including Wi-Fi, backend settings and favourites.
         For an existing installation, prefer the built-in signed OTA updater.</li>
     </ol>
     <p><a href="https://github.com/HappyTobi/SonoKids/blob/main/docs/hardware.md">Backup and hardware instructions</a></p>
@@ -159,7 +171,7 @@ python -m esptool --chip esp32s3 --port PORT --baud 115200 read_flash 0 ALL vend
         an incomplete backup is not safe to restore.
       </li>
       <li><strong>First installation / factory reset only: the next command erases
-        the entire flash, including Wi-Fi, Music Assistant credentials and favourites.</strong>
+        the         entire flash, including Wi-Fi, backend settings and favourites.</strong>
         Run it only after confirming the board and completing your backup.
         <pre><code>python -m esptool --chip esp32s3 --port PORT --baud 115200 write_flash --erase-all 0x0 sonokids-factory.bin</code></pre>
         Wait for successful verification, then reset or power-cycle the board and
@@ -180,9 +192,11 @@ python -m esptool --chip esp32s3 --port PORT --baud 115200 read_flash 0 ALL vend
     <h2>Make it their music shelf.</h2>
     <h3>After installation</h3>
     <p>Join <strong>Sonokids-...</strong> Wi-Fi with password <strong>0000000000</strong>
-      and open <strong>http://192.168.4.1</strong>. Configure home Wi-Fi, your direct Music
-      Assistant API and token, one output, and a few favourites. Wi-Fi setup happens
-      on the device's webpage, not in this serial installer.</p>
+      and open <strong>http://192.168.4.1</strong>. Configure home Wi-Fi on the
+      device's webpage, not in this serial installer. Then choose <strong>Play
+      music through</strong>: for Music Assistant, enter its direct API URL and
+      token; for Sonos, use <strong>Find speakers</strong> or enter a speaker's
+      IP address. Select one speaker or group and add a few favourites.</p>
     <p>The parent website intentionally has no login and uses HTTP. Use a trusted private network only.</p>
   </section>
   <footer>

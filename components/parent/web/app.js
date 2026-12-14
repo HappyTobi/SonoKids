@@ -16,8 +16,13 @@
   const backendInfo = () => (config && config.backends || []).find(item => item.id === activeBackend()) ||
     { id: 'music_assistant', name: 'Music Assistant', sources: maSources, discovery: false };
   const serviceName = () => backendInfo().name;
-  const selectedSource = () => backendInfo().sources.find(source => source.id === $('mediaType').value) ||
-    backendInfo().sources[0];
+  const browseSources = () => {
+    const sources = backendInfo().sources;
+    return activeBackend() === 'sonos'
+      ? sources.filter(source => source.id === 'favorites' || source.id === 'sonos_playlists')
+      : sources;
+  };
+  const selectedSource = () => browseSources().find(source => source.id === $('mediaType').value);
 
   function notice(text, error = false) {
     $('notice').textContent = text;
@@ -192,19 +197,22 @@
     $('sonosSettings').hidden = activeBackend() !== 'sonos';
     $('sonosHost').value = config.sonos_host || '';
     const previous = $('mediaType').value;
-    const sources = backendInfo().sources;
+    const sources = browseSources();
     $('mediaType').replaceChildren(...sources.map(source => new Option(source.label, source.id)));
-    $('mediaType').value = sources.some(source => source.id === previous) ? previous : sources[0].id;
+    $('mediaType').value = sources.some(source => source.id === previous) ? previous : (sources[0]?.id ?? '');
     $('browseIntro').textContent = isMusicAssistant() ?
       'Enter a name to search Music Assistant and its connected provider catalogues, including Spotify when configured there. Leave search empty to browse your saved library.' :
-      `Browse your ${serviceName()} favourites and playlists, or search the music library shared with your speakers. Radio stations and shortcuts cannot be added.`;
+      'Choose Sonos favourites and select Browse to see all playable favourites, or choose Sonos playlists to browse saved playlists. To add streaming music, save a track, album or playlist in the Sonos app first. Radio stations and shortcuts cannot be added.';
     renderSource();
   }
   function renderSource() {
-    const searchable = selectedSource().searchable;
+    const source = selectedSource();
+    const searchable = !!source?.searchable;
     $('search').disabled = !searchable;
     if (!searchable) $('search').value = '';
-    $('search').placeholder = searchable ? 'Name or artist' : 'Browse only';
+    $('search').placeholder = !searchable ? 'Browse only' :
+      source.id === 'favorites' ? 'Filter favourites by title' :
+      source.id === 'sonos_playlists' ? 'Filter this page by title' : 'Name or artist';
   }
   async function loadConfig() {
     config = await api('/api/config');
@@ -309,21 +317,38 @@
   async function browse() {
     const search = $('search').value.trim();
     const source = selectedSource();
+    if (!source) throw new Error('No browse source is selected');
+    const allFavorites = !isMusicAssistant() && source.id === 'favorites';
     $('browseStatus').textContent = isMusicAssistant() ?
       (search ? 'Searching Music Assistant and connected catalogues…' : 'Loading saved Music Assistant library…') :
-      (search ? `Searching the ${serviceName()} music library…` : `Loading ${source.label}…`);
+      `Loading ${source.label}…`;
     let data;
     try {
       data = await api('/api/browse', {
-        type: $('mediaType').value, search, offset, limit: pageSize
+        type: source.id, search, offset: allFavorites ? 0 : offset, limit: pageSize
       });
+      if (allFavorites) {
+        const items = new Map(data.items.map(tile => [tile.id, tile]));
+        let current = 0;
+        while (data.has_more) {
+          const start = data.next_offset ?? current + pageSize;
+          if (!Number.isInteger(start) || start <= current || start > 100000)
+            throw new Error('Sonos returned an invalid favourites page offset');
+          data = await api('/api/browse', { type: source.id, search, offset: start, limit: pageSize });
+          current = start;
+          for (const tile of data.items) items.set(tile.id, tile);
+        }
+        data.items = [...items.values()];
+      }
     } catch (error) {
       $('browseStatus').textContent = 'Could not load results: ' + error.message;
       throw error;
     }
     $('results').replaceChildren();
+    $('results').className = allFavorites ? 'tiles favourites-list' : 'tiles';
     for (const tile of data.items) {
-      const actions = displayTile(tile, $('results'), tile.has_artwork);
+      // Firmware only retains artwork references for the last requested page.
+      const actions = displayTile(tile, $('results'), !allFavorites && tile.has_artwork);
       const add = button('Add to shelf', async () => {
         if (config.tiles.length >= 48) throw new Error('The shelf is full (48 items).');
         if (config.tiles.some(item => item.id === tile.id)) throw new Error('Already on the shelf.');
@@ -336,13 +361,22 @@
       actions.append(add);
     }
     hasMore = data.has_more;
-    $('previous').disabled = offset === 0;
+    $('previous').disabled = allFavorites || offset === 0;
     $('next').disabled = !hasMore;
-    $('page').textContent = data.items.length ? (search ? 'Top matches' : `Page ${offset / pageSize + 1}`) : 'No results';
+    $('previous').hidden = $('next').hidden = allFavorites;
+    $('page').textContent = allFavorites ? '' : isMusicAssistant() ?
+      (data.items.length ? (search ? 'Top matches' : `Page ${offset / pageSize + 1}`) : 'No results') :
+      `Page ${offset / pageSize + 1}`;
     if (!isMusicAssistant()) {
+      if (allFavorites) {
+        $('browseStatus').textContent = data.items.length ? `${data.items.length} playable Sonos favourites shown.` :
+          (search ? 'No matching Sonos favourites. Try another title or clear the search.' :
+            'No playable Sonos favourites. Try Sonos playlists or save music in the Sonos app.');
+        return;
+      }
       $('browseStatus').textContent = data.items.length ? `Showing ${source.label}.` :
-        (search ? 'No matches in the music library. Try another name.' :
-          `Nothing here that can be added. ${serviceName()} radio stations and shortcuts are not supported.`);
+        (search ? `No matches on this page.${hasMore ? ' Select Next to check more items.' : ' Try another name or clear the search.'}` :
+          `Nothing here that can be added.${hasMore ? ' Select Next to check more items.' : ' Try Sonos playlists or save music in the Sonos app.'}`);
       return;
     }
     $('browseStatus').textContent = search ?
@@ -397,7 +431,10 @@
     try {
       const data = await api('/api/discover', { backend: activeBackend() });
       $('speakerList').replaceChildren(new Option(data.hosts.length ? 'Choose a speaker' : 'No speakers found', ''),
-        ...data.hosts.map(host => new Option(host, host)));
+        ...data.hosts.map(host => {
+          const name = data.names?.[host];
+          return new Option(name ? `${name} (${host})` : host, host);
+        }));
       $('discoverStatus').textContent = data.hosts.length ?
         `${data.hosts.length} speakers found. Choose one, then save settings.` :
         'No speakers answered. Check that Sonokids and your speakers share a network, or enter an address.';

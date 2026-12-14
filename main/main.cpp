@@ -201,12 +201,12 @@ public:
         for (const auto& info : backend_registry()) options.push_back(info.option);
         return options;
     }
-    bool discover(const std::string& id, std::vector<std::string>& hosts, std::string& error) override {
+    bool discover(const std::string& id, std::vector<DiscoveredDevice>& devices, std::string& error) override {
         if (!find_backend(id)) { error = "Unknown music backend"; return false; }
         return mutate([&] {
-            if (id == configuration().backend) return active()->discover(hosts, error);
+            if (id == configuration().backend) return active()->discover(devices, error);
             // Discovery for a not-yet-selected backend uses a short-lived, unstarted instance.
-            return find_backend(id)->create()->discover(hosts, error);
+            return find_backend(id)->create()->discover(devices, error);
         }, error);
     }
     bool scan_wifi(std::vector<WifiNetwork>& networks, std::string& error) override {

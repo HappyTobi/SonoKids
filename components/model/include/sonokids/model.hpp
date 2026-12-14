@@ -97,9 +97,15 @@ struct BackendOption {
     bool discovery = false;
 };
 
+struct DiscoveredDevice {
+    std::string host;
+    std::string name; // Optional: the address is usable even when no name is available.
+};
+
 struct LibraryPage {
     std::vector<Tile> items;
     bool has_more = false;
+    unsigned next_offset = 0;
 };
 
 // All calls may originate on the UI or web-server task; implementations serialize access.
@@ -122,8 +128,8 @@ public:
     // Fetches bounded cover bytes for a curated or freshly browsed tile via the active backend.
     virtual bool artwork(const Tile&, std::vector<uint8_t>& bytes, std::string& error) = 0;
     virtual std::vector<BackendOption> backends() { return {}; }
-    virtual bool discover(const std::string& backend, std::vector<std::string>& hosts, std::string& error) {
-        (void)backend; (void)hosts;
+    virtual bool discover(const std::string& backend, std::vector<DiscoveredDevice>& devices, std::string& error) {
+        (void)backend; (void)devices;
         error = "Discovery is not supported";
         return false;
     }

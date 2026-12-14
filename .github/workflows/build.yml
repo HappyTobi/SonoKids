@@ -67,7 +67,7 @@ jobs:
         shell: bash
         run: |
           apt-get update -qq
-          apt-get install -y --no-install-recommends nodejs
+          apt-get install -y --no-install-recommends nodejs libjpeg-dev
           . "$IDF_PATH/export.sh"
           make test VERSION="${{ needs.version.outputs.value }}"
       - name: Upload unsigned build and installer bundle

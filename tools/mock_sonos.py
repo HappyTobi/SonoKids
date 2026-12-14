@@ -237,6 +237,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 values = [("ZoneGroupState", sp.topology())]
             elif action == "GetHouseholdID":
                 values = [("CurrentHouseholdID", HOUSEHOLD)]
+            elif action == "GetZoneAttributes":
+                values = [("CurrentZoneName", "Mock Kinderzimmer")]
             elif action == "Browse":
                 found, total = sp.browse(arg(body, "ObjectID"), arg(body, "BrowseFlag"),
                                          int(arg(body, "StartingIndex") or 0), int(arg(body, "RequestedCount") or 0))

@@ -422,6 +422,8 @@ struct ParentServer::Impl {
                 cJSON_AddItemToArray(items, item.release());
             }
             if (result) cJSON_AddBoolToObject(result.get(), "has_more", page.has_more);
+            if (page.next_offset && !cJSON_AddNumberToObject(result.get(), "next_offset", page.next_offset))
+                return message(request, "503 Service Unavailable", "Insufficient memory");
             return send_json(request, "200 OK", result);
         }
         if (path == "/api/discover") {
@@ -430,15 +432,22 @@ struct ParentServer::Impl {
             const char* backend = json_string(json.get(), "backend");
             if (!backend || !valid_backend_id(backend))
                 return message(request, "400 Bad Request", "Invalid music backend");
-            std::vector<std::string> hosts;
-            if (!app->discover(backend, hosts, error))
+            std::vector<DiscoveredDevice> devices;
+            if (!app->discover(backend, devices, error))
                 return message(request, "502 Bad Gateway", safe_error(error, app->configuration()));
             Json result(cJSON_CreateObject());
             auto* items = result ? cJSON_AddArrayToObject(result.get(), "hosts") : nullptr;
-            if (!items) return message(request, "503 Service Unavailable", "Insufficient memory");
-            for (const auto& host : hosts) {
-                if (!valid_speaker_host(host)) continue;
-                cJSON_AddItemToArray(items, cJSON_CreateString(host.c_str()));
+            auto* names = result ? cJSON_AddObjectToObject(result.get(), "names") : nullptr;
+            if (!items || !names) return message(request, "503 Service Unavailable", "Insufficient memory");
+            for (const auto& device : devices) {
+                if (device.host.empty() || !valid_speaker_host(device.host)) continue;
+                Json host(cJSON_CreateString(device.host.c_str()));
+                if (!host || !cJSON_AddItemToArray(items, host.get()))
+                    return message(request, "503 Service Unavailable", "Insufficient memory");
+                host.release();
+                if (valid_text(device.name, 128, false) && device.name.find_first_not_of(' ') != std::string::npos &&
+                    !cJSON_AddStringToObject(names, device.host.c_str(), device.name.c_str()))
+                    return message(request, "503 Service Unavailable", "Insufficient memory");
             }
             return send_json(request, "200 OK", result);
         }
