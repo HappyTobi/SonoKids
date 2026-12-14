@@ -209,12 +209,10 @@ USB access, mock Music Assistant, tests and font regeneration.
 
 ## Updates and current limitations
 
-Every successful **push to main** builds and tests the firmware, then publishes
-a signed GitHub Release starting at `0.0.1`, then increasing the patch number
-from existing tags in the `VERSION` file's major/minor series. These are
-**development main builds, not manually tested stable releases**. Pull requests
-build/test only: they cannot sign or publish. Public Pages deployment happens
-only after signing and release publication succeed.
+Pull requests and pushes to `main` build and test the firmware without
+publishing it. A maintainer can explicitly run the release workflow on `main`
+after hardware acceptance. It signs and publishes the next patch in the
+`VERSION` file's major/minor series. Pages deploys only after publication succeeds.
 
 New builds embed the trusted public signing key and default to
 `HappyTobi/SonoKids` when the parent repository field is blank. With automatic
@@ -226,9 +224,8 @@ devices running firmware without the new trust key need one initial USB
 application update before OTA can work; no GitHub token is embedded in firmware.
 See [signed updates](docs/updates.md).
 
-The initial test-release numbering was reset to `0.0.1`. Devices still running
-the older `0.1.*` or `0.2.*` test firmware need one deliberate USB application
-update to join this series; OTA downgrade protection has not been weakened.
+The dual-backend release starts at `0.2.0`. OTA only installs a version newer
+than the running firmware.
 
 - Music Assistant API contracts were checked against **2.10.15 / schema 65**.
   Provider, player and group capabilities depend on your server.

@@ -2,24 +2,30 @@
 
 ## Main-build publishing and browser installer
 
-Each successful push to `main` builds/tests application and factory binaries,
-then publishes a signed, non-prerelease GitHub Release tagged
-`v0.0.1` initially. Subsequent builds select the next unused patch number from
+Pushes to `main` and pull requests build and test application and factory
+binaries without publishing them. On `main`, run **Firmware, releases and
+installer** with **Sign a candidate artifact without publishing a release**
+checked to obtain signed assets for an isolated staging feed. After hardware
+acceptance on that commit, run the workflow with only **Publish a signed OTA
+release after hardware acceptance** checked to publish a non-prerelease
+GitHub Release. Builds select the next unused patch number from
 existing Git tags in the `VERSION` file's major/minor series. The file also sets
-the minimum patch and the default local CMake/Make version. This stable
-*version format* is used by the verifier;
-these are automated development builds, not manually tested stable releases.
+the minimum patch and the default local CMake/Make version.
 Version selection is serialized with main builds and fetches all tags; workflow
 run numbers, failed builds and pull requests do not consume release versions.
 Release creation does not overwrite existing tags/assets. Retain published tags
 to reserve their versions even if their release assets are later removed.
 Pull requests never receive the signing secret and cannot publish.
 
-The initial `0.1.*`/`0.2.*` test numbering was deliberately restarted at `0.0.1`.
-Existing devices on higher test versions require one USB application-only update
-to join the new series, preserving NVS/settings. Signed OTA correctly refuses
-this numerical downgrade; its checks are unchanged. Do not factory-reset a
+The dual-backend release starts at `0.2.0` so a device running `0.1.0` can
+upgrade. A device on a later test version needs a signed release with a higher
+version or a deliberate USB application-only update. Do not factory-reset a
 configured device just to change its version.
+
+After the first dual-backend save, the new firmware commits both profiles
+together and retains the old Music Assistant configuration as a rollback
+snapshot. A rollback to `0.1.0` sees that snapshot, not edits made after
+migration; the dual-backend firmware retains its own saved profiles.
 
 The checked-in RSA-3072 public key is embedded by default. Its matching private
 key is stored only outside source control and as the encrypted GitHub Actions
@@ -49,8 +55,8 @@ native USB-JTAG is not required.
 
 1. Change visibility yourself when ready; the workflow never changes it.
 2. Under **Settings > Pages**, choose **GitHub Actions** as the build source.
-3. Run **Firmware, releases and installer** using **Run workflow** on `main`,
-   or push a new main commit. The resulting signed release and Pages site use
+3. After hardware acceptance, run **Firmware, releases and installer** using
+   **Run workflow** on `main` with publication enabled. The signed release and Pages site use
    the same tested build. The planned URL is
    `https://happytobi.github.io/SonoKids/`.
 4. Older devices need one USB application update to provision the public trust

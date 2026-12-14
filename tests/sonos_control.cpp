@@ -298,6 +298,14 @@ void idle_and_concurrency() {
     assert(!controller.state().known_idle); // stale observations are never idle
     assert(controller.refresh("room:RINCON_A", error) && controller.state().known_idle);
 
+    fake.inject = [&](const SoapRequest& request, HttpReply&) {
+        if (request.action == "GetMediaInfo") controller.invalidate_idle("room:RINCON_A");
+        return false;
+    };
+    assert(controller.refresh("room:RINCON_A", error) && !controller.state().known_idle);
+    fake.inject = nullptr;
+    assert(controller.refresh("room:RINCON_A", error) && controller.state().known_idle);
+
     fake.transport_state = "PAUSED_PLAYBACK";
     assert(controller.refresh("room:RINCON_A", error) && !controller.state().known_idle);
     fake.transport_state = "TRANSITIONING";

@@ -143,6 +143,7 @@ public:
     // Applies a validated GENA event for the polled output. Events update state
     // immediately but never extend the poll freshness that known_idle requires.
     bool apply_event(const std::string& output_id, const EventUpdate&);
+    void invalidate_idle(const std::string& output_id);
 
 private:
     enum class Step { ok, rejected, uncertain };
@@ -167,6 +168,7 @@ private:
     std::vector<std::string> known_hosts_;
     PlaybackState state_;
     int64_t refreshed_at_ = 0;
+    uint64_t event_gap_ = 0, polled_event_gap_ = 0;
     bool have_state_ = false;
     std::string transport_state_;
 };

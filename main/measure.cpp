@@ -8,8 +8,6 @@
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include <fcntl.h>
-#include <string>
-#include <vector>
 
 namespace sonokids::measure {
 namespace {
@@ -34,21 +32,24 @@ void report() {
              static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM)),
              static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)),
              sockets, max_sockets, CONFIG_LWIP_MAX_SOCKETS);
-    std::vector<TaskStatus_t> tasks(uxTaskGetNumberOfTasks() + 4);
-    tasks.resize(uxTaskGetSystemState(tasks.data(), tasks.size(), nullptr));
-    std::string line;
-    for (const auto& task : tasks) {
-        // High-water mark: the smallest number of stack bytes that has ever been unused.
-        line += std::string(task.pcTaskName) + "=" + std::to_string(task.usStackHighWaterMark) + " ";
+    static TaskStatus_t tasks[32];
+    const auto count = uxTaskGetSystemState(tasks, sizeof(tasks) / sizeof(tasks[0]), nullptr);
+    if (!count) {
+        ESP_LOGW(tag, "Task stack snapshot exceeds measurement buffer");
+        return;
     }
-    ESP_LOGI(tag, "stack unused min bytes: %s", line.c_str());
+    for (UBaseType_t i = 0; i < count; ++i) {
+        ESP_LOGI(tag, "stack unused min bytes: %s=%u", tasks[i].pcTaskName,
+                 static_cast<unsigned>(tasks[i].usStackHighWaterMark));
+    }
 }
 } // namespace
 
 void start() {
-    xTaskCreate([](void*) {
+    if (xTaskCreate([](void*) {
         for (;;) { report(); vTaskDelay(pdMS_TO_TICKS(10000)); }
-    }, "measure", 4096, nullptr, 1, nullptr);
+    }, "measure", 4096, nullptr, 1, nullptr) != pdPASS)
+        ESP_LOGE(tag, "Measurement task allocation failed");
 }
 } // namespace sonokids::measure
 #else

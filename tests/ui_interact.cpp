@@ -172,6 +172,17 @@ static lv_obj_t* label_starting(lv_obj_t* object, const std::string& prefix) {
         if (auto* found = label_starting(lv_obj_get_child(object, i), prefix)) return found;
     return nullptr;
 }
+static const void* first_cover_pixels(lv_obj_t* object) {
+    if (lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN)) return nullptr;
+    if (lv_obj_check_type(object, &lv_image_class)) {
+        const auto* src = lv_image_get_src(object);
+        if (lv_image_src_get_type(src) == LV_IMAGE_SRC_VARIABLE)
+            return static_cast<const lv_image_dsc_t*>(src)->data;
+    }
+    for (unsigned i = 0; i < lv_obj_get_child_count(object); ++i)
+        if (auto* pixels = first_cover_pixels(lv_obj_get_child(object, i))) return pixels;
+    return nullptr;
+}
 static void color(int x, int y, uint16_t expected) {
     const auto p = physical(x, y);
     assert((screen[p.y * 480 + p.x] & 0xe71c) == (expected & 0xe71c));
@@ -439,9 +450,14 @@ int main(int argc, char** argv) {
         const auto fetched = artwork_calls;
         const auto p = physical(165, 95);
         const auto shown = screen[p.y * 480 + p.x];
+        const auto pixels = first_cover_pixels(lv_screen_active());
+        assert(pixels);
         click(446, 34); pump(); run("cover_fetch"); pump();
+        const auto next_pixels = first_cover_pixels(lv_screen_active());
+        assert(next_pixels && next_pixels != pixels);
         click(357, 34); pump(); // Cached covers are drawn without waiting for the cover task.
         assert(visible("1 / 2") && screen[p.y * 480 + p.x] == shown);
+        assert(first_cover_pixels(lv_screen_active()) == pixels);
         run("cover_fetch"); pump();
         assert(artwork_calls == fetched && screen[p.y * 480 + p.x] == shown);
     }

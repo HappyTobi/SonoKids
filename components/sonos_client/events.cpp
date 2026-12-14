@@ -180,15 +180,16 @@ void EventSubscriptions::update(const std::string& output_id, const std::string&
 
 bool EventSubscriptions::accept(const NotifyHead& head, std::string& output_id, std::string& error) {
     std::lock_guard<std::mutex> lock(mutex_);
+    output_id.clear();
     for (auto& subscription : subscriptions_) {
         if (subscription.sid != head.sid || subscription.callback != head.path) continue;
+        output_id = output_id_;
         if (!subscription.ok || head.seq != subscription.next_seq) {
             subscription.ok = false; // Missed events: state must come from polling until resubscribed.
             error = "Sonos event sequence gap";
             return false;
         }
         ++subscription.next_seq;
-        output_id = output_id_;
         error.clear();
         return true;
     }

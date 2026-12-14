@@ -67,6 +67,7 @@ public:
                 const std::string& callback_base);
     // Validates SID and SEQ. A gap or unknown SID marks the set unhealthy (and
     // the subscription is renewed from scratch by the next update()).
+    // On a sequence gap, returns false with the affected output; unknown subscriptions leave it empty.
     bool accept(const NotifyHead&, std::string& output_id, std::string& error);
     bool healthy() const;
     // Best-effort UNSUBSCRIBE of everything (e.g. backend stop or output change).

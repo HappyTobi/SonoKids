@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <memory>
 #include <mutex>
 
 namespace sonokids {
@@ -43,14 +44,15 @@ enum class Kind { play, pause, resume, volume };
 struct Action { Kind kind; char id[129]; unsigned value; int64_t accepted; char output[257]; };
 QueueHandle_t actions;
 std::mutex state_mutex;
+using Pixels = std::shared_ptr<const std::vector<uint8_t>>;
 struct Cover {
-    std::vector<uint8_t> bytes;
+    Pixels pixels;
     lv_image_dsc_t descriptor{};
 };
 std::array<Cover, 4> covers;
 struct ArtResult {
     unsigned generation, slot, width = 0, height = 0;
-    std::vector<uint8_t> bytes;
+    Pixels pixels;
     std::string error;
 };
 std::array<std::string, 4> cover_errors;
@@ -133,7 +135,7 @@ void action_worker(void*) {
 struct CachedCover {
     std::string key;
     unsigned width = 0, height = 0;
-    std::vector<uint8_t> bytes;
+    Pixels pixels;
 };
 constexpr size_t cover_cache_limit = 12; // <=12 x 192x192 RGB888 (~1.3 MiB, PSRAM).
 std::vector<CachedCover> cover_cache;    // Most recently used last.
@@ -166,14 +168,19 @@ void art_worker(void*) {
                     if (art_generation != current) break;
                 }
                 std::vector<uint8_t> jpeg;
+                std::vector<uint8_t> decoded;
                 ArtResult result{current, i, 0, 0, {}, {}};
+#if CONFIG_SONOKIDS_MEASURE
                 const int64_t fetch_start = esp_timer_get_time();
+#endif
                 bool ok = app->artwork(requests[i], jpeg, result.error);
+#if CONFIG_SONOKIDS_MEASURE
                 const int64_t decode_start = esp_timer_get_time();
-                if (ok && !decode_artwork(jpeg, result.bytes, result.width, result.height, result.error)) {
+#endif
+                if (ok && !decode_artwork(jpeg, decoded, result.width, result.height, result.error)) {
                     // Larger covers (e.g. native Sonos art) are sampled down to the tile size.
                     cover::ArtworkInfo info;
-                    ok = cover::decode_artwork(jpeg, result.bytes, info, result.error);
+                    ok = cover::decode_artwork(jpeg, decoded, info, result.error);
                     result.width = info.width;
                     result.height = info.height;
                 }
@@ -181,6 +188,7 @@ void art_worker(void*) {
                     diagnostics().record("Artwork", result.error);
                     ESP_LOGW("ui", "Cover slot %u: %s; retrying", i, result.error.c_str());
                 } else {
+                    result.pixels = std::make_shared<const std::vector<uint8_t>>(std::move(decoded));
                     ESP_LOGI("ui", "Cover slot %u decoded: %ux%u RGB888", i, result.width, result.height);
 #if CONFIG_SONOKIDS_MEASURE
                     ESP_LOGI("measure", "cover %u: %u bytes fetched in %lld ms, decoded in %lld ms", i,
@@ -191,9 +199,9 @@ void art_worker(void*) {
                 }
                 std::lock_guard<std::mutex> lock(state_mutex);
                 if (art_generation != current) break;
-                if (result.error.empty()) {
+                if (result.pixels) {
                     if (cover_cache.size() == cover_cache_limit) cover_cache.erase(cover_cache.begin());
-                    cover_cache.push_back({cover_key(requests[i]), result.width, result.height, result.bytes});
+                    cover_cache.push_back({cover_key(requests[i]), result.width, result.height, result.pixels});
                 }
                 art_results.push_back(std::move(result));
             }
@@ -329,7 +337,7 @@ void render_selection() {
         const bool chosen = index < tiles.size() && tiles[index].id == selected_id;
         lv_obj_set_style_border_color(cards[i], lv_color_hex(chosen ? accent : surface), 0);
         lv_obj_set_style_bg_color(cards[i], lv_color_hex(chosen ? 0x30251f : surface), 0);
-        if (chosen && !covers[i].bytes.empty()) show_cover(hero_image, &covers[i].descriptor, 210);
+        if (chosen && covers[i].pixels) show_cover(hero_image, &covers[i].descriptor, 210);
         if (chosen && !cover_errors[i].empty())
             lv_label_set_text(hero_note, "Cover unavailable; retrying");
     }
@@ -339,6 +347,23 @@ void render_selection() {
     hidden(setup_text, !tiles.empty() && !enrolling);
     for (unsigned i = 0; i < 4; ++i)
         hidden(cards[i], player_view || enrolling || page * 4 + i >= tiles.size());
+}
+
+void set_cover(unsigned slot, Pixels pixels, unsigned width, unsigned height) {
+    auto& cover = covers[slot];
+    lv_image_cache_drop(&cover.descriptor);
+    cover.pixels = std::move(pixels);
+    cover.descriptor = {};
+    if (cover.pixels) {
+        cover.descriptor.header.magic = LV_IMAGE_HEADER_MAGIC;
+        cover.descriptor.header.cf = LV_COLOR_FORMAT_RGB888;
+        cover.descriptor.header.w = width;
+        cover.descriptor.header.h = height;
+        cover.descriptor.header.stride = width * 3;
+        cover.descriptor.data_size = cover.pixels->size();
+        cover.descriptor.data = cover.pixels->data();
+    }
+    show_cover(images[slot], cover.pixels ? &cover.descriptor : nullptr, 84);
 }
 
 void render_page() {
@@ -359,8 +384,6 @@ void render_page() {
     if (scope != cover_cache_scope) cover_cache.clear();
     cover_cache_scope = scope;
     for (unsigned i = 0; i < 4; ++i) {
-        lv_image_cache_drop(&covers[i].descriptor);
-        covers[i].bytes.clear();
         const auto index = page * 4 + i;
         const auto found = index < tiles.size() && !tiles[index].image.empty() ?
             std::find_if(cover_cache.begin(), cover_cache.end(),
@@ -369,19 +392,9 @@ void render_page() {
         if (found != cover_cache.end() && !enrolling) {
             std::rotate(found, found + 1, cover_cache.end());
             const auto& cached = cover_cache.back();
-            auto& cover = covers[i];
-            cover.bytes = cached.bytes;
-            cover.descriptor = {};
-            cover.descriptor.header.magic = LV_IMAGE_HEADER_MAGIC;
-            cover.descriptor.header.cf = LV_COLOR_FORMAT_RGB888;
-            cover.descriptor.header.w = cached.width;
-            cover.descriptor.header.h = cached.height;
-            cover.descriptor.header.stride = cached.width * 3;
-            cover.descriptor.data_size = cover.bytes.size();
-            cover.descriptor.data = cover.bytes.data();
-            show_cover(images[i], &cover.descriptor, 84);
+            set_cover(i, cached.pixels, cached.width, cached.height);
         } else {
-            show_cover(images[i], nullptr, 84);
+            set_cover(i, {}, 0, 0);
         }
         if (index < tiles.size() && !enrolling) {
             lv_label_set_text(titles[i], tiles[index].display_title().c_str());
@@ -390,6 +403,11 @@ void render_page() {
             if (found != cover_cache.end()) requests.back().image.clear();
         }
     }
+    art_requests = std::move(requests);
+    art_context = context;
+    art_backend = backend;
+    art_generation = generation;
+    art_results.clear();
     cache_lock.unlock();
     char text[32];
     snprintf(text, sizeof(text), "%u / %u", page + 1, static_cast<unsigned>(pages));
@@ -397,12 +415,6 @@ void render_page() {
     enabled(previous_button, page > 0);
     enabled(next_button, page + 1 < pages);
     render_selection();
-    std::lock_guard<std::mutex> lock(state_mutex);
-    art_requests = std::move(requests);
-    art_context = context;
-    art_backend = backend;
-    art_generation = generation;
-    art_results.clear();
 }
 
 void activate_selected() {
@@ -617,18 +629,8 @@ void Ui::tick() {
             if (result.generation != generation || result.slot >= 4) continue;
             cover_errors[result.slot] = result.error.empty() ? "" : "Cover unavailable; retrying";
             artwork_changed = true;
-            if (!result.error.empty()) continue;
-            auto& cover = covers[result.slot];
-            cover.bytes = std::move(result.bytes);
-            cover.descriptor = {};
-            cover.descriptor.header.magic = LV_IMAGE_HEADER_MAGIC;
-            cover.descriptor.header.cf = LV_COLOR_FORMAT_RGB888;
-            cover.descriptor.header.w = result.width;
-            cover.descriptor.header.h = result.height;
-            cover.descriptor.header.stride = result.width * 3;
-            cover.descriptor.data_size = cover.bytes.size();
-            cover.descriptor.data = cover.bytes.data();
-            show_cover(images[result.slot], &cover.descriptor, 84);
+            if (!result.pixels) continue;
+            set_cover(result.slot, std::move(result.pixels), result.width, result.height);
         }
         art_results.clear();
         if (artwork_changed) render_selection();

@@ -295,6 +295,11 @@ bool Controller::resolve(const std::string& output_id, Target& target, std::stri
 }
 
 bool Controller::read_state(const Target& target, std::string& error) {
+    uint64_t event_gap;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        event_gap = event_gap_;
+    }
     const auto& host = target.output.host;
     std::map<std::string, std::string> transport, media, volume;
     if (call(host, av_path, av_service, "GetTransportInfo", {{"InstanceID", "0"}}, false, transport, error) != Step::ok ||
@@ -324,6 +329,7 @@ bool Controller::read_state(const Target& target, std::string& error) {
     state_.uncertain = false;
     state_.error.clear();
     refreshed_at_ = clock_();
+    polled_event_gap_ = event_gap;
     have_state_ = true;
     return true;
 }
@@ -476,10 +482,15 @@ bool Controller::volume(const std::string& output_id, unsigned level, std::strin
 PlaybackState Controller::state() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
     PlaybackState result = state_;
-    const bool fresh = have_state_ && clock_() - refreshed_at_ <= fresh_ms;
+    const bool fresh = have_state_ && polled_event_gap_ == event_gap_ && clock_() - refreshed_at_ <= fresh_ms;
     result.known_idle = fresh && result.connected && result.stopped && !result.uncertain &&
                         !result.mutation_pending;
     return result;
+}
+
+void Controller::invalidate_idle(const std::string& output_id) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (have_state_ && state_.output_id == output_id) ++event_gap_;
 }
 
 } // namespace sonokids::sonos

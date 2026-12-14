@@ -113,6 +113,22 @@ idf.py -B build-measure -DSDKCONFIG=build-measure/sdkconfig \
 
 Never publish a measurement build.
 
+For the allocator experiment, build in another directory:
+
+```sh
+idf.py -B build-measure/psram -DSDKCONFIG=build-measure/psram/sdkconfig \
+  -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.measure;sdkconfig.measure-psram" build
+```
+
+Confirm `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096` in the generated config.
+Compare against the 16 KiB baseline using the same artwork, backend and
+network workload. Compare the internal heap low-water mark, largest free
+block and per-task stack margins after browsing, playback, volume bursts
+and backend switches. The socket peak is sampled, not an absolute maximum.
+Measurement builds disable automatic updates; validate TLS and signed OTA
+separately before considering a production allocator change. Stack sizes
+remain unchanged until stressed measurements show sufficient margin.
+
 ## Validation
 
 ```sh

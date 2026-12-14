@@ -264,18 +264,20 @@ int main() {
                    gena_log[0] == "SUB 10.0.0.12/MediaRenderer/AVTransport/Event http://10.0.0.50:1401/sonos/av" &&
                    gena_log[1] == "SUB 10.0.0.12/MediaRenderer/GroupRenderingControl/Event http://10.0.0.50:1401/sonos/grc");
         }
-        assert(event_handler && !moved->status().playing);
+        assert(event_handler && moved->status().known_idle);
         const std::string playing = "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property><LastChange>" +
             xml_escape("<Event><InstanceID val=\"0\"><TransportState val=\"PLAYING\"/></InstanceID></Event>") +
             "</LastChange></e:property></e:propertyset>";
         NotifyHead head{"/sonos/av", "uuid:SUB_1", 0, playing.size()};
         assert(!event_handler("10.0.0.99", head, playing)); // Not a known speaker.
-        assert(event_handler("10.0.0.12", head, playing) && moved->status().playing && !moved->status().known_idle);
-        assert(!event_handler("10.0.0.12", head, playing)); // Replayed SEQ 0 is a gap.
+        assert(moved->status().known_idle);
+        head.seq = 1; // Miss the first transport update while the poll still says idle.
+        assert(!event_handler("10.0.0.12", head, playing) && !moved->status().known_idle);
         const std::string volume = "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property>"
             "<GroupVolume>33</GroupVolume></e:property></e:propertyset>";
         NotifyHead volume_head{"/sonos/grc", "uuid:SUB_2", 0, volume.size()};
-        assert(event_handler("10.0.0.12", volume_head, volume) && moved->status().volume == 33);
+        assert(event_handler("10.0.0.12", volume_head, volume) && moved->status().volume == 33 &&
+               !moved->status().known_idle);
         moved->stop();
         {
             std::lock_guard<std::mutex> lock(gena_mutex);

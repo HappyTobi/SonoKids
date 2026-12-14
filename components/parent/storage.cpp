@@ -407,31 +407,66 @@ bool encode(const Json& json, std::string& out, std::string& error) {
     cJSON_free(encoded);
     return true;
 }
+
+bool apply_legacy(const cJSON* json, Config& config, std::string& error) {
+    if (!json) { error = "Persistent configuration has no Music Assistant profile"; return false; }
+    if (!config_patch(json, config, error)) return false;
+    if (!cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(json, "version"))) {
+        error = "Persistent configuration has no version"; return false;
+    }
+    if (cJSON_GetObjectItemCaseSensitive(json, "backend") ||
+        cJSON_GetObjectItemCaseSensitive(json, "sonos_host")) {
+        error = "Persistent configuration mixes backend settings into the Music Assistant profile"; return false;
+    }
+    return true;
+}
+
+Json combined_json(const Config& config) {
+    Json json(cJSON_CreateObject());
+    auto legacy = config_json(legacy_view(config), true);
+    auto backends = backend_json(config);
+    if (!json || !legacy || !backends ||
+        !cJSON_AddItemToObject(json.get(), "music_assistant", legacy.get())) return {};
+    legacy.release();
+    if (!cJSON_AddItemToObject(json.get(), "backends", backends.get())) return {};
+    backends.release();
+    return json;
+}
+
+Json decode(std::vector<uint8_t>& bytes, std::string& error) {
+    std::string text(bytes.begin(), bytes.end());
+    if (!bytes.empty()) mbedtls_platform_zeroize(bytes.data(), bytes.size());
+    bytes.clear();
+    auto json = parse_json(text, error);
+    mbedtls_platform_zeroize(text.data(), text.size());
+    return json;
+}
 } // namespace
 
 bool Settings::load(Config& config, std::string& error) {
     std::vector<uint8_t> bytes;
-    auto result = read_record("config4", bytes, error);
+    Config candidate;
+    auto result = read_record("config5", bytes, error);
+    if (result == ReadResult::error) return false;
+    if (result == ReadResult::found) {
+        const auto json = decode(bytes, error);
+        if (!json || !strict_object(json.get(), {"music_assistant", "backends"}, error) ||
+            !apply_legacy(cJSON_GetObjectItemCaseSensitive(json.get(), "music_assistant"), candidate, error) ||
+            !apply_backend_record(cJSON_GetObjectItemCaseSensitive(json.get(), "backends"), candidate, error) ||
+            !validate_config(candidate, error)) return false;
+        config = std::move(candidate);
+        error.clear();
+        return true;
+    }
+    result = read_record("config4", bytes, error);
     // Keep prior records untouched so rollback firmware can still load its settings.
     if (result == ReadResult::missing) result = read_record("config3", bytes, error);
     if (result == ReadResult::missing) result = read_record("config2", bytes, error);
     if (result == ReadResult::missing) result = read_record("config", bytes, error);
     if (result == ReadResult::missing) { error = "Not configured"; return false; }
     if (result != ReadResult::found) return false;
-    std::string text(bytes.begin(), bytes.end());
-    if (!bytes.empty()) mbedtls_platform_zeroize(bytes.data(), bytes.size());
-    auto json = parse_json(text, error);
-    mbedtls_platform_zeroize(text.data(), text.size());
-    Config candidate;
-    if (!json || !config_patch(json.get(), candidate, error)) return false;
-    if (!cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(json.get(), "version"))) {
-        error = "Persistent configuration has no version"; return false;
-    }
-    if (cJSON_GetObjectItemCaseSensitive(json.get(), "backend") ||
-        cJSON_GetObjectItemCaseSensitive(json.get(), "sonos_host")) {
-        error = "Persistent configuration mixes backend settings into config4"; return false;
-    }
-    bytes.clear();
+    const auto json = decode(bytes, error);
+    if (!json || !apply_legacy(json.get(), candidate, error)) return false;
     result = read_record("backend1", bytes, error);
     if (result == ReadResult::error) return false; // Fail closed; never guess the active backend.
     if (result == ReadResult::found) {
@@ -447,28 +482,27 @@ bool Settings::load(Config& config, std::string& error) {
 
 bool Settings::save(const Config& config, std::string& error) {
     if (!validate_config(config, error)) return false;
-    std::string legacy, backends;
-    if (!encode(config_json(legacy_view(config), true), legacy, error)) return false;
-    const bool needs_backend = !default_backend_state(config);
-    if (needs_backend && !encode(backend_json(config), backends, error)) {
-        mbedtls_platform_zeroize(legacy.data(), legacy.size());
-        return false;
+    std::vector<uint8_t> existing;
+    Wipe wipe{existing};
+    const auto combined = read_record("config5", existing, error);
+    if (combined == ReadResult::error) return false;
+    bool use_combined = combined == ReadResult::found || !default_backend_state(config);
+    if (!use_combined) {
+        const auto split = read_record("backend1", existing, error);
+        if (split == ReadResult::error) return false;
+        use_combined = split == ReadResult::found;
     }
-    // Match the request/parser bound so every saved configuration is loadable.
-    bool ok = legacy.size() <= max_body && backends.size() <= max_body;
-    if (!ok) error = "Configuration is too large";
-    if (ok) ok = write_record("config4", reinterpret_cast<const uint8_t*>(legacy.data()), legacy.size(), error);
-    if (ok) {
-        std::vector<uint8_t> existing;
-        std::string ignored;
-        const auto present = read_record("backend1", existing, ignored);
-        if (needs_backend || present == ReadResult::found) {
-            if (!needs_backend && !encode(backend_json(config), backends, error)) ok = false;
-            else if (present != ReadResult::found || std::string(existing.begin(), existing.end()) != backends)
-                ok = write_record("backend1", reinterpret_cast<const uint8_t*>(backends.data()), backends.size(), error);
-        }
-    }
-    mbedtls_platform_zeroize(legacy.data(), legacy.size());
+    // Both profiles share one selector. Leave config4 untouched after migration for older firmware.
+    std::string payload;
+    if (!encode(use_combined ? combined_json(config) : config_json(legacy_view(config), true),
+                payload, error)) return false;
+    bool ok = payload.size() <= max_body;
+    if (!ok) error = "Combined configuration is too large";
+    else if (!use_combined || combined != ReadResult::found || existing.size() != payload.size() ||
+             std::memcmp(existing.data(), payload.data(), payload.size()) != 0)
+        ok = write_record(use_combined ? "config5" : "config4",
+                          reinterpret_cast<const uint8_t*>(payload.data()), payload.size(), error);
+    mbedtls_platform_zeroize(payload.data(), payload.size());
     return ok;
 }
 

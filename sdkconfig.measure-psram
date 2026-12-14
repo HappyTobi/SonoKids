@@ -1,0 +1,2 @@
+# Apply after sdkconfig.measure in a fresh measurement build, never a release.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096

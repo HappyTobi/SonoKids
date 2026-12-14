@@ -381,8 +381,10 @@ private:
         if (std::find(hosts.begin(), hosts.end(), remote) == hosts.end()) return false; // Only known speakers.
         sonos::EventUpdate update;
         std::string output, error;
-        if (!sonos::parse_notify_body(body, update, error)) return false;
-        if (!subscriptions_.accept(head, output, error)) return false;
+        if (!subscriptions_.accept(head, output, error) || !sonos::parse_notify_body(body, update, error)) {
+            if (!output.empty()) controller_.invalidate_idle(output);
+            return false;
+        }
         if (output != snapshot().output_id) return false;
         controller_.apply_event(output, update);
         return true;

@@ -13,6 +13,7 @@ using namespace sonokids::parent_detail;
 namespace {
 std::map<std::string, std::vector<uint8_t>> durable, staged;
 int fail_commit = 0;
+bool fail_blob_write = false;
 bool init_fails = false;
 int allocation_budget = 0;
 void* limited_malloc(size_t size) {
@@ -40,6 +41,7 @@ int nvs_get_blob(nvs_handle_t, const char* key, void* data, size_t* size) {
     return ESP_OK;
 }
 int nvs_set_blob(nvs_handle_t, const char* key, const void* data, size_t size) {
+    if (fail_blob_write && size > 1) return ESP_FAIL;
     auto* bytes = static_cast<const uint8_t*>(data);
     staged[key] = std::vector<uint8_t>(bytes, bytes + size);
     return ESP_OK;
@@ -200,7 +202,7 @@ int main() {
     durable["auth_a"][17] ^= 1;
     assert(read_credential(restored, error) == ReadResult::error);
     {
-        // Backend profiles: config4 stays the Music Assistant layout for rollback firmware.
+        // Both profiles change together, and rollback firmware keeps the pre-migration MA settings.
         durable.clear();
         Config multi;
         multi.ma_url = "https://music.local:8095";
@@ -219,7 +221,14 @@ int main() {
         multi.output_id = "group:RINCON_A,RINCON_B";
         multi.tiles.push_back({"sonos:1", "Sonos music", "sonos-content://hh/favorites/FV%3A2%2F1", "playlist",
                                "/getaa?s=1&u=x"});
+        const auto pre_migration = durable;
+        const std::string split_record = R"({"version":1,"backend":"sonos","sonos_host":"192.168.1.20","profiles":{"sonos":{"output_id":"group:RINCON_A,RINCON_B","tiles":[]}}})";
+        assert(write_record("backend1", reinterpret_cast<const uint8_t*>(split_record.data()), split_record.size(), error));
+        Config imported;
+        assert(settings.load(imported, error) && imported.backend == "sonos" && imported.output_id == multi.output_id &&
+               imported.profiles.at("music_assistant").output_id == "ma-output");
         assert(settings.save(multi, error));
+        for (const auto& entry : pre_migration) assert(durable.at(entry.first) == entry.second);
         std::vector<uint8_t> bytes;
         assert(read_record("config4", bytes, error) == ReadResult::found);
         auto legacy_json = parse_json(std::string(bytes.begin(), bytes.end()), error);
@@ -233,16 +242,28 @@ int main() {
                restored.output_id == multi.output_id && restored.tiles.size() == 1 &&
                restored.tiles[0].image == "/getaa?s=1&u=x" &&
                restored.profiles.at("music_assistant").output_id == "ma-output");
-        const auto selector = durable["backend1_active"];
-        assert(settings.save(restored, error) && durable["backend1_active"] == selector); // Unchanged: no rewrite.
+        const auto selector = durable.at("config5_active");
+        assert(settings.save(restored, error) && durable.at("config5_active") == selector); // No rewrite on no-op.
         patch = parse_json(R"({"backend":"music_assistant"})", error);
         assert(config_patch(patch.get(), restored, error) && restored.output_id == "ma-output" &&
                restored.profiles.at("sonos").tiles.size() == 1);
-        assert(settings.save(restored, error));
+        restored.max_volume = 12;
         Config back;
+        for (int phase : {1, 2}) {
+            fail_commit = phase;
+            assert(!settings.save(restored, error));
+            assert(settings.load(back, error) && back.backend == "sonos" && back.max_volume == multi.max_volume &&
+                   back.output_id == multi.output_id && back.tiles.size() == 1);
+        }
+        fail_blob_write = true;
+        assert(!settings.save(restored, error));
+        fail_blob_write = false;
+        assert(settings.load(back, error) && back.backend == "sonos" && back.max_volume == multi.max_volume);
+        assert(settings.save(restored, error));
         assert(settings.load(back, error) && back.backend == "music_assistant" && back.tiles[0].id == "one" &&
-               back.profiles.at("sonos").output_id == multi.output_id);
-        const auto active_slot = durable["backend1_active"][0] ? "backend1_b" : "backend1_a";
+               back.max_volume == 12 && back.profiles.at("sonos").output_id == multi.output_id);
+        for (const auto& entry : pre_migration) assert(durable.at(entry.first) == entry.second);
+        const auto active_slot = durable.at("config5_active")[0] ? "config5_b" : "config5_a";
         durable[active_slot][5] ^= 0x40;
         assert(!settings.load(back, error)); // Corrupt backend settings fail closed.
     }

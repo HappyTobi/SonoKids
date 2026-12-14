@@ -4,6 +4,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      sign_candidate:
+        description: Sign a candidate artifact without publishing a release
+        type: boolean
+        default: false
+      publish_latest:
+        description: Publish a signed OTA release after hardware acceptance
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -76,7 +85,7 @@ jobs:
 
   release:
     needs: [host-tests, esp32s3]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.sign_candidate != inputs.publish_latest
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -106,18 +115,26 @@ jobs:
           cp dist/site/firmware/sonokids-factory.bin dist/release/sonokids-factory.bin
           cp dist/site/firmware/build.json dist/release/build.json
           (cd dist/release && sha256sum *.bin sonokids.manifest sonokids.manifest.sig build.json > SHA256SUMS)
-      - name: Publish an immutable main-build release
+      - name: Upload signed candidate
+        if: inputs.sign_candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-candidate-${{ github.sha }}
+          path: dist/release/
+          if-no-files-found: error
+      - name: Publish a signed OTA release
+        if: inputs.publish_latest
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.esp32s3.outputs.version }}
         run: |
           gh release create "v$VERSION" dist/release/* --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --latest --title "Main build $VERSION" \
-            --notes "Automated development firmware from main commit $GITHUB_SHA. Not a manually tested stable release. Factory flashing erases all settings. OTA assets are signature-verified."
+            --target "$GITHUB_SHA" --latest --title "SonoKids $VERSION" \
+            --notes "Signed firmware from main commit $GITHUB_SHA. Factory flashing erases all settings. Use OTA to keep the device configuration."
 
   pages:
     needs: [esp32s3, release]
-    if: github.ref == 'refs/heads/main' && github.event.repository.private == false
+    if: github.ref == 'refs/heads/main' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && inputs.publish_latest && !inputs.sign_candidate
     runs-on: ubuntu-latest
     permissions:
       contents: read
