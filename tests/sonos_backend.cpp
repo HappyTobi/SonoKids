@@ -1,0 +1,185 @@
+// Drives the production Sonos adapter through a fake speaker (no network).
+#include "adapters.hpp"
+#include "sonokids/sonos_http.hpp"
+#include "sonokids/sonos_xml.hpp"
+#include "esp_timer.h"
+#include <cassert>
+#include <functional>
+#include <iostream>
+#include <mutex>
+
+using namespace sonokids;
+using namespace sonokids::sonos;
+
+namespace {
+std::mutex speaker_mutex;
+int64_t clock_us = 10'000'000;
+std::vector<SoapRequest> calls;
+std::string transport_state = "STOPPED", media_uri, household_id = "Sonos_hh1";
+std::function<bool(const SoapRequest&, HttpReply&)> inject;
+
+std::string response(const std::string& action, const std::vector<std::pair<std::string, std::string>>& values = {}) {
+    std::string body = "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:" + action +
+                       "Response xmlns:u=\"urn:test\">";
+    for (const auto& [name, value] : values) body += "<" + name + ">" + xml_escape(value) + "</" + name + ">";
+    return body + "</u:" + action + "Response></s:Body></s:Envelope>";
+}
+const std::string topology =
+    "<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator=\"RINCON_A\" ID=\"RINCON_A:1\">"
+    "<ZoneGroupMember UUID=\"RINCON_A\" Location=\"http://10.0.0.11:1400/xml/device_description.xml\""
+    " ZoneName=\"Kinderzimmer\"/></ZoneGroup><ZoneGroup Coordinator=\"RINCON_B\" ID=\"RINCON_B:2\">"
+    "<ZoneGroupMember UUID=\"RINCON_B\" Location=\"http://10.0.0.12:1400/x\" ZoneName=\"K&#xFC;che\"/>"
+    "<ZoneGroupMember UUID=\"RINCON_C\" Location=\"http://10.0.0.13:1400/x\" ZoneName=\"Flur\"/>"
+    "</ZoneGroup></ZoneGroups></ZoneGroupState>";
+const std::string didl = "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
+    "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" "
+    "xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">";
+std::string favorite_title = "Gute Nacht";
+std::string favorite_item(const std::string& id, const std::string& inner_class, const std::string& res) {
+    const std::string inner = didl + "<item id=\"i\" parentID=\"p\"><dc:title>x</dc:title><upnp:class>" +
+                              inner_class + "</upnp:class></item></DIDL-Lite>";
+    return "<item id=\"" + id + "\" parentID=\"FV:2\"><dc:title>" + favorite_title + "</dc:title>"
+           "<upnp:class>object.itemobject.item.sonos-favorite</upnp:class><res>" + xml_escape(res) +
+           "</res><upnp:albumArtURI>/getaa?s=1&amp;u=" + id + "</upnp:albumArtURI><r:type>instantPlay</r:type>"
+           "<r:resMD>" + xml_escape(inner) + "</r:resMD></item>";
+}
+const std::string album_res = "x-rincon-cpcontainer:1004206calbum%3a1?sid=9&flags=8300&sn=1";
+}
+
+int64_t esp_timer_get_time() { return clock_us; }
+
+HttpReply HttpTransport::post(const SoapRequest& request) {
+    std::lock_guard<std::mutex> lock(speaker_mutex);
+    calls.push_back(request);
+    HttpReply reply;
+    if (inject && inject(request, reply)) return reply;
+    reply.kind = HttpReply::Kind::response;
+    reply.status = 200;
+    const auto& a = request.action;
+    if (a == "GetZoneGroupState") reply.body = response(a, {{"ZoneGroupState", topology}});
+    else if (a == "GetHouseholdID") reply.body = response(a, {{"CurrentHouseholdID", household_id}});
+    else if (a == "Browse") {
+        const bool metadata = request.body.find("BrowseMetadata") != std::string::npos;
+        std::string items = metadata ? favorite_item("FV:2/1", "object.container.album.musicAlbum", album_res)
+            : favorite_item("FV:2/1", "object.container.album.musicAlbum", album_res) +
+              favorite_item("FV:2/2", "object.item.audioItem.audioBroadcast", "x-sonosapi-stream:s1");
+        reply.body = response(a, {{"Result", didl + items + "</DIDL-Lite>"},
+                                  {"NumberReturned", metadata ? "1" : "2"}, {"TotalMatches", metadata ? "1" : "5"}});
+    } else if (a == "GetTransportInfo") reply.body = response(a, {{"CurrentTransportState", transport_state}});
+    else if (a == "GetMediaInfo") reply.body = response(a, {{"CurrentURI", media_uri}});
+    else if (a == "GetVolume" || a == "GetGroupVolume") reply.body = response(a, {{"CurrentVolume", "12"}});
+    else if (a == "AddURIToQueue") reply.body = response(a, {{"NumTracksAdded", "9"}});
+    else {
+        if (a == "SetAVTransportURI") {
+            const auto start = request.body.find("<CurrentURI>") + 12;
+            media_uri = request.body.substr(start, request.body.find("</CurrentURI>") - start);
+        }
+        if (a == "Play") transport_state = "PLAYING";
+        if (a == "Pause") transport_state = "PAUSED_PLAYBACK";
+        reply.body = response(a);
+    }
+    return reply;
+}
+
+static size_t count(const std::string& action) {
+    std::lock_guard<std::mutex> lock(speaker_mutex);
+    size_t n = 0;
+    for (const auto& call : calls) n += call.action == action;
+    return n;
+}
+
+int main() {
+    const auto info = backend_detail::sonos_info();
+    assert(info.option.id == "sonos" && info.option.discovery && info.option.sources.size() == 5);
+    auto backend = info.create();
+    std::string error;
+    Config config;
+    config.backend = "sonos";
+    assert(!info.ready(config));
+    assert(backend->configure(config));
+    assert(!backend->status().connected && backend->status().error.find("address") != std::string::npos);
+    std::vector<Player> players;
+    assert(!backend->players(players, error) && calls.empty()); // Nothing sent without a speaker address.
+
+    config.sonos_host = "10.0.0.11";
+    assert(info.ready(config) && backend->configure(config));
+    assert(backend->players(players, error) && players.size() == 2);
+    assert(players[1].id == "group:RINCON_B,RINCON_C" && players[1].members.size() == 2);
+    assert(backend->test_connection(error));
+
+    LibraryPage page;
+    assert(!backend->browse("favorites", "x", 0, 12, page, error)); // Favourites are not searchable.
+    assert(backend->browse("favorites", "", 0, 12, page, error));
+    assert(page.items.size() == 1 && page.has_more); // The radio station is never offered.
+    Tile tile = page.items[0];
+    assert(tile.id.rfind("sonos:", 0) == 0 && tile.media_type == "album" && tile.title == "Gute Nacht" &&
+           tile.uri.rfind("sonos-content://Sonos_hh1/favorites/", 0) == 0 && tile.image == "/getaa?s=1&u=FV:2/1");
+    Tile forged = tile;
+    forged.media_type = "track";
+    assert(!backend->validate_tile(forged, error));
+    tile.custom_title = "Schlaflied";
+    tile.title = "client supplied";
+    assert(backend->validate_tile(tile, error) && tile.title == "Gute Nacht" && tile.custom_title == "Schlaflied");
+
+    config.output_id = "group:RINCON_B,RINCON_C";
+    config.tiles = {tile};
+    config.max_volume = 40;
+    assert(backend->configure(config));
+    const auto topology_reads = count("GetZoneGroupState");
+    assert(!backend->play_tile("unknown", error) && count("RemoveAllTracksFromQueue") == 0);
+    assert(backend->play_tile(tile.id, error));
+    assert(count("GetZoneGroupState") > topology_reads);
+    {
+        std::lock_guard<std::mutex> lock(speaker_mutex);
+        bool found = false;
+        for (const auto& call : calls)
+            if (call.action == "AddURIToQueue") {
+                found = call.host == "10.0.0.12" &&
+                        call.body.find(xml_escape(album_res)) != std::string::npos &&
+                        call.body.find("object.container.album.musicAlbum") != std::string::npos;
+            }
+        assert(found);
+    }
+    assert(backend->status().playing && backend->status().connected);
+    assert(backend->pause(error) && backend->status().paused);
+    assert(backend->resume(error));
+
+    // Child volume maps through the parent cap and is bound to the selected output.
+    assert(!backend->child_volume(50, error, "room:RINCON_A") && count("SetGroupVolume") == 0);
+    assert(backend->child_volume(50, error, config.output_id));
+    assert(count("SetGroupVolume") == 1);
+    {
+        std::lock_guard<std::mutex> lock(speaker_mutex);
+        bool mapped = false;
+        for (const auto& call : calls)
+            if (call.action == "SetGroupVolume") mapped = call.body.find("<DesiredVolume>20</DesiredVolume>") != std::string::npos;
+        assert(mapped);
+    }
+    assert(!backend->child_volume(60, error, config.output_id) && error.find("quickly") != std::string::npos);
+    clock_us += 500'000;
+    assert(!backend->volume(30, error, "room:RINCON_A"));
+
+    // A renamed favourite or a different household is never played.
+    favorite_title = "Renamed";
+    const auto removes = count("RemoveAllTracksFromQueue");
+    assert(!backend->play_tile(tile.id, error) && error.find("changed") != std::string::npos &&
+           count("RemoveAllTracksFromQueue") == removes);
+    favorite_title = "Gute Nacht";
+    household_id = "Sonos_other";
+    config.sonos_host = "10.0.0.12";
+    assert(backend->configure(config));
+    assert(!backend->play_tile(tile.id, error) && error.find("household") != std::string::npos &&
+           count("RemoveAllTracksFromQueue") == removes);
+
+    // Unreachable speaker: nothing is played and the error is reported.
+    household_id = "Sonos_hh1";
+    inject = [](const SoapRequest&, HttpReply& reply) { reply.kind = HttpReply::Kind::not_sent; return true; };
+    config.sonos_host = "10.0.0.99";
+    assert(backend->configure(config));
+    assert(!backend->play_tile(tile.id, error) && count("RemoveAllTracksFromQueue") == removes);
+    inject = nullptr;
+
+    assert(backend->start());
+    backend->stop();
+    std::cout << "Native Sonos backend adapter: outputs, browse tiles, validation, play/pause/volume binding passed\n";
+}

@@ -59,6 +59,8 @@ bool valid(const MediaReference& ref, std::string& error) {
     }
     const char* prefix = ref.source == ContentSource::favorites ? "FV:2" :
                          ref.source == ContentSource::playlists ? "SQ:" : "A:";
+    // Local-library tracks and imported playlists use share paths ("S://host/share/...").
+    if (ref.source == ContentSource::library && ref.object_id.compare(0, 2, "S:") == 0) prefix = "S:";
     const size_t length = std::strlen(prefix);
     if (ref.object_id.compare(0, length, prefix) != 0 ||
         (ref.source == ContentSource::favorites && ref.object_id.size() > length &&

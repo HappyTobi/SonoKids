@@ -32,7 +32,34 @@ with tempfile.TemporaryDirectory(prefix="sonokids-native-") as directory:
                     "-Wall", "-Wextra", "-Werror", *flags,
                     "-I" + str(ROOT / "components/sonos_client/include"),
                     str(ROOT / "components/sonos_client/xml.cpp"),
+                    str(ROOT / "components/sonos_client/content.cpp"),
                     str(ROOT / "components/sonos_client/control.cpp"),
+                    str(ROOT / "components/sonos_client/library.cpp"),
                     str(ROOT / "tests/sonos_control.cpp"),
                     "-o", str(build / "control")], check=True)
     subprocess.run([str(build / "control")], check=True, timeout=30)
+    subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-pthread",
+                    "-Wall", "-Wextra", "-Werror", *flags,
+                    "-I" + str(ROOT / "components/sonos_client/include"),
+                    str(ROOT / "components/sonos_client/xml.cpp"),
+                    str(ROOT / "components/sonos_client/content.cpp"),
+                    str(ROOT / "components/sonos_client/control.cpp"),
+                    str(ROOT / "components/sonos_client/library.cpp"),
+                    str(ROOT / "tests/sonos_library.cpp"),
+                    "-o", str(build / "library")], check=True)
+    subprocess.run([str(build / "library")], check=True, timeout=30)
+    subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-pthread",
+                    "-Wall", "-Wextra", "-Werror", *flags,
+                    "-I" + str(ROOT / "tests/sonos_support"), "-Wno-unused-private-field",
+                    "-I" + str(ROOT / "components/sonos_client/include"),
+                    "-I" + str(ROOT / "components/backend"),
+                    "-I" + str(ROOT / "components/backend/include"),
+                    "-I" + str(ROOT / "components/model/include"),
+                    str(ROOT / "components/sonos_client/xml.cpp"),
+                    str(ROOT / "components/sonos_client/content.cpp"),
+                    str(ROOT / "components/sonos_client/control.cpp"),
+                    str(ROOT / "components/sonos_client/library.cpp"),
+                    str(ROOT / "components/backend/sonos_backend.cpp"),
+                    str(ROOT / "tests/sonos_backend.cpp"),
+                    "-o", str(build / "backend")], check=True)
+    subprocess.run([str(build / "backend")], check=True, timeout=30)

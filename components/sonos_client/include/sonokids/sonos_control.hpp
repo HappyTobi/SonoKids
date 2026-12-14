@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sonokids/sonos_content.hpp"
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -120,6 +121,18 @@ public:
     bool volume(const std::string& output_id, unsigned level, std::string& error);
 
     PlaybackState state() const;
+
+    // Read-only household and content-directory access (any household member answers).
+    bool household(std::string& id, std::string& error);
+    struct BrowseResult {
+        std::vector<DidlEntry> entries;
+        unsigned total = 0;
+    };
+    static constexpr size_t browse_limit = 192 * 1024;
+    bool browse(const MediaReference&, bool metadata, unsigned offset, unsigned limit,
+                BrowseResult&, std::string& error);
+    // Seed plus speakers learned from the last topology read.
+    std::vector<std::string> hosts() const;
 
 private:
     enum class Step { ok, rejected, uncertain };
