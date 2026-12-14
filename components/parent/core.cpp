@@ -63,6 +63,36 @@ bool valid_library_type(const std::string& s) {
     return s == "track" || s == "album" || s == "playlist";
 }
 
+bool valid_backend_id(const std::string& s) {
+    return !s.empty() && s.size() <= 32 &&
+           std::all_of(s.begin(), s.end(), [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_'; });
+}
+
+bool valid_speaker_host(const std::string& s) {
+    if (s.empty()) return true;
+    if (s.size() > 253 || s.front() == '-' || s.front() == '.' || s.back() == '-' || s.find("..") != std::string::npos)
+        return false;
+    return std::all_of(s.begin(), s.end(), [](char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-';
+    });
+}
+
+void switch_backend(Config& config, const std::string& backend) {
+    if (backend == config.backend) return;
+    Profile current{std::move(config.output_id), std::move(config.tiles)};
+    if (!current.output_id.empty() || !current.tiles.empty()) config.profiles[config.backend] = std::move(current);
+    else config.profiles.erase(config.backend);
+    const auto target = config.profiles.find(backend);
+    config.output_id.clear();
+    config.tiles.clear();
+    if (target != config.profiles.end()) {
+        config.output_id = std::move(target->second.output_id);
+        config.tiles = std::move(target->second.tiles);
+        config.profiles.erase(target);
+    }
+    config.backend = backend;
+}
+
 bool valid_origin(const std::string& host, const std::string& origin) {
     auto authority = [](const std::string& value) {
         return value.size() > 3 && value.compare(value.size() - 3, 3, ":80") == 0 ?
@@ -309,7 +339,14 @@ bool validate_config(const Config& c, std::string& error) {
     if (!c.ma_ca.empty() && (c.ma_ca.find("-----BEGIN CERTIFICATE-----") != 0 ||
         c.ma_ca.find("-----END CERTIFICATE-----") == std::string::npos))
         return fail("Custom CA must be a PEM certificate");
+    if (!valid_backend_id(c.backend)) return fail("Music backend is invalid");
+    if (!valid_speaker_host(c.sonos_host)) return fail("Sonos speaker address must be an IP address or host name");
     if (!valid_text(c.output_id, 256)) return fail("Output ID is invalid");
+    if (c.profiles.size() > 8) return fail("Too many backend profiles");
+    for (const auto& profile : c.profiles)
+        if (!valid_backend_id(profile.first) || profile.first == c.backend ||
+            !valid_text(profile.second.output_id, 256))
+            return fail("Backend profile is invalid");
     if (!c.release_repo.empty()) {
         const auto slash = c.release_repo.find('/');
         if (c.release_repo.size() > 200 || slash == std::string::npos || slash == 0 ||
@@ -321,15 +358,22 @@ bool validate_config(const Config& c, std::string& error) {
         if (c.release_repo.find("..") != std::string::npos)
             return fail("Release repository contains invalid components");
     }
+    auto valid_tiles = [](const std::vector<Tile>& tiles) {
+        if (tiles.size() > max_tiles) return false;
+        std::set<std::string> ids;
+        for (const auto& t : tiles) {
+            if (!valid_text(t.id, 128, false) || !valid_text(t.title, 256, false) ||
+                !valid_text(t.custom_title, 128) ||
+                !valid_text(t.uri, 2048, false) || !valid_library_type(t.media_type) ||
+                !valid_text(t.image, 2048) || !ids.insert(t.id).second)
+                return false;
+        }
+        return true;
+    };
     if (c.tiles.size() > max_tiles) return fail("Too many curated tiles (maximum 48)");
-    std::set<std::string> ids;
-    for (const auto& t : c.tiles) {
-        if (!valid_text(t.id, 128, false) || !valid_text(t.title, 256, false) ||
-            !valid_text(t.custom_title, 128) ||
-            !valid_text(t.uri, 2048, false) || !valid_library_type(t.media_type) ||
-            !valid_text(t.image, 2048) || !ids.insert(t.id).second)
-            return fail("Curated tile is invalid or has a duplicate ID");
-    }
+    if (!valid_tiles(c.tiles)) return fail("Curated tile is invalid or has a duplicate ID");
+    for (const auto& profile : c.profiles)
+        if (!valid_tiles(profile.second.tiles)) return fail("Backend profile tile is invalid");
     error.clear();
     return true;
 }

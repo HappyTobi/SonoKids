@@ -199,5 +199,52 @@ int main() {
     assert(read_credential(restored, error) == ReadResult::found && restored.hash == credential.hash);
     durable["auth_a"][17] ^= 1;
     assert(read_credential(restored, error) == ReadResult::error);
+    {
+        // Backend profiles: config4 stays the Music Assistant layout for rollback firmware.
+        durable.clear();
+        Config multi;
+        multi.ma_url = "https://music.local:8095";
+        multi.ma_token = "example-secret-token-not-real";
+        multi.output_id = "ma-output";
+        multi.tiles.push_back({"one", "MA music", "library://track/1", "track", "/imageproxy?path=one"});
+        assert(settings.save(multi, error));
+        assert(!durable.count("backend1_active")); // MA-only devices keep the historical NVS layout.
+        auto patch = parse_json(R"({"backend":"sonos","tiles":[]})", error);
+        Config rejected = multi;
+        assert(!config_patch(patch.get(), rejected, error) && error.find("on its own") != std::string::npos);
+        patch = parse_json(R"({"backend":"sonos","sonos_host":"192.168.1.20"})", error);
+        assert(config_patch(patch.get(), multi, error));
+        assert(multi.backend == "sonos" && multi.output_id.empty() && multi.tiles.empty() &&
+               multi.profiles.at("music_assistant").tiles.size() == 1);
+        multi.output_id = "group:RINCON_A,RINCON_B";
+        multi.tiles.push_back({"sonos:1", "Sonos music", "sonos-content://hh/favorites/FV%3A2%2F1", "playlist",
+                               "/getaa?s=1&u=x"});
+        assert(settings.save(multi, error));
+        std::vector<uint8_t> bytes;
+        assert(read_record("config4", bytes, error) == ReadResult::found);
+        auto legacy_json = parse_json(std::string(bytes.begin(), bytes.end()), error);
+        assert(legacy_json && !cJSON_GetObjectItemCaseSensitive(legacy_json.get(), "backend"));
+        Config rollback;
+        assert(config_patch(legacy_json.get(), rollback, error));
+        assert(rollback.output_id == "ma-output" && rollback.tiles.size() == 1 && rollback.tiles[0].id == "one");
+        Config restored;
+        assert(settings.load(restored, error));
+        assert(restored.backend == "sonos" && restored.sonos_host == "192.168.1.20" &&
+               restored.output_id == multi.output_id && restored.tiles.size() == 1 &&
+               restored.tiles[0].image == "/getaa?s=1&u=x" &&
+               restored.profiles.at("music_assistant").output_id == "ma-output");
+        const auto selector = durable["backend1_active"];
+        assert(settings.save(restored, error) && durable["backend1_active"] == selector); // Unchanged: no rewrite.
+        patch = parse_json(R"({"backend":"music_assistant"})", error);
+        assert(config_patch(patch.get(), restored, error) && restored.output_id == "ma-output" &&
+               restored.profiles.at("sonos").tiles.size() == 1);
+        assert(settings.save(restored, error));
+        Config back;
+        assert(settings.load(back, error) && back.backend == "music_assistant" && back.tiles[0].id == "one" &&
+               back.profiles.at("sonos").output_id == multi.output_id);
+        const auto active_slot = durable["backend1_active"][0] ? "backend1_b" : "backend1_a";
+        durable[active_slot][5] ^= 0x40;
+        assert(!settings.load(back, error)); // Corrupt backend settings fail closed.
+    }
     std::cout << "parent storage: secret preservation/redaction, JSON bounds, atomic writes and fail-closed persistence tests passed\n";
 }

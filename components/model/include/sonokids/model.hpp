@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -20,8 +21,20 @@ struct Tile {
     const std::string& display_title() const { return custom_title.empty() ? title : custom_title; }
 };
 
+constexpr const char* default_backend = "music_assistant";
+
+// Output and curated shelf belonging to one backend. The active backend's
+// profile lives in Config::output_id/tiles; inactive ones are kept in profiles.
+struct Profile {
+    std::string output_id;
+    std::vector<Tile> tiles;
+};
+
 struct Config {
     unsigned version = config_version;
+    std::string backend = default_backend;
+    std::string sonos_host;
+    std::map<std::string, Profile> profiles;
     std::string wifi_ssid;
     std::string wifi_password;
     std::string ma_url;
@@ -61,6 +74,27 @@ struct Status {
     std::string error;
     std::string update;
     std::string version;
+    std::string service;   // Display name of the active backend, e.g. "Music Assistant".
+    uint32_t context = 0;  // Changes whenever the backend instance or its connection changes.
+};
+
+inline Profile profile_of(const Config& config, const std::string& backend) {
+    if (backend == config.backend) return {config.output_id, config.tiles};
+    const auto found = config.profiles.find(backend);
+    return found == config.profiles.end() ? Profile{} : found->second;
+}
+
+struct BackendSource {
+    std::string id;     // Browse type sent to App::browse.
+    std::string label;
+    bool searchable = false;
+};
+
+struct BackendOption {
+    std::string id;
+    std::string name;
+    std::vector<BackendSource> sources;
+    bool discovery = false;
 };
 
 struct LibraryPage {
@@ -85,6 +119,14 @@ public:
     virtual bool volume(unsigned value, std::string& error, const std::string& expected_output = "") = 0;
     virtual bool child_volume(unsigned percent, std::string& error, const std::string& expected_output = "") = 0;
     virtual bool scan_wifi(std::vector<WifiNetwork>&, std::string& error) = 0;
+    // Fetches bounded cover bytes for a curated or freshly browsed tile via the active backend.
+    virtual bool artwork(const Tile&, std::vector<uint8_t>& bytes, std::string& error) = 0;
+    virtual std::vector<BackendOption> backends() { return {}; }
+    virtual bool discover(const std::string& backend, std::vector<std::string>& hosts, std::string& error) {
+        (void)backend; (void)hosts;
+        error = "Discovery is not supported";
+        return false;
+    }
 };
 
 } // namespace sonokids

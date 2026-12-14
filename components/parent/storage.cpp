@@ -171,10 +171,50 @@ static bool string_field(const cJSON* object, const char* key, std::string& out,
     return true;
 }
 
+static bool parse_tiles(const cJSON* tiles, std::vector<Tile>& out, std::string& error) {
+    if (!cJSON_IsArray(tiles) || cJSON_GetArraySize(tiles) > static_cast<int>(max_tiles)) {
+        error = "tiles must be an array of at most 48 items"; return false;
+    }
+    const auto previous = std::move(out);
+    out.clear();
+    for (const auto* item = tiles->child; item; item = item->next) {
+        if (!strict_object(item, {"id", "title", "uri", "media_type", "image", "custom_title"}, error)) return false;
+        Tile tile;
+        if (!string_field(item, "id", tile.id, error) ||
+            !string_field(item, "title", tile.title, error) ||
+            !string_field(item, "custom_title", tile.custom_title, error) ||
+            !string_field(item, "uri", tile.uri, error) ||
+            !string_field(item, "media_type", tile.media_type, error) ||
+            !string_field(item, "image", tile.image, error)) return false;
+        for (const auto& old : previous)
+            if (old.id == tile.id && old.uri == tile.uri && old.media_type == tile.media_type) {
+                if (!cJSON_GetObjectItemCaseSensitive(item, "image"))
+                    tile.image = old.image;
+                if (!cJSON_GetObjectItemCaseSensitive(item, "custom_title"))
+                    tile.custom_title = old.custom_title;
+                break;
+            }
+        out.push_back(std::move(tile));
+    }
+    return true;
+}
+
 bool config_patch(const cJSON* json, Config& config, std::string& error) {
     if (!strict_object(json, {"version", "wifi_ssid", "wifi_password", "ma_url", "ma_token", "ma_ca",
                             "output_id", "tiles", "auto_update", "release_repo", "display_rotation",
-                            "max_volume", "display_brightness"}, error)) return false;
+                            "max_volume", "display_brightness", "backend", "sonos_host"}, error)) return false;
+    const auto* backend = cJSON_GetObjectItemCaseSensitive(json, "backend");
+    if (backend) {
+        if (!cJSON_IsString(backend) || !backend->valuestring || !valid_backend_id(backend->valuestring)) {
+            error = "Music backend is invalid"; return false;
+        }
+        if (config.backend != backend->valuestring) {
+            if (cJSON_GetObjectItemCaseSensitive(json, "tiles") || cJSON_GetObjectItemCaseSensitive(json, "output_id")) {
+                error = "Change the music backend on its own, then choose its output and tiles"; return false;
+            }
+            switch_backend(config, backend->valuestring);
+        }
+    }
     const auto* version = cJSON_GetObjectItemCaseSensitive(json, "version");
     if (version && (!cJSON_IsNumber(version) ||
                     (version->valuedouble != 1 && version->valuedouble != 2 && version->valuedouble != 3 &&
@@ -214,6 +254,7 @@ bool config_patch(const cJSON* json, Config& config, std::string& error) {
         !string_field(json, "ma_token", config.ma_token, error) ||
         !string_field(json, "ma_ca", config.ma_ca, error) ||
         !string_field(json, "output_id", config.output_id, error) ||
+        !string_field(json, "sonos_host", config.sonos_host, error) ||
         !string_field(json, "release_repo", config.release_repo, error)) return false;
     const auto* update = cJSON_GetObjectItemCaseSensitive(json, "auto_update");
     if (update) {
@@ -221,32 +262,7 @@ bool config_patch(const cJSON* json, Config& config, std::string& error) {
         config.auto_update = cJSON_IsTrue(update);
     }
     const auto* tiles = cJSON_GetObjectItemCaseSensitive(json, "tiles");
-    if (tiles) {
-        if (!cJSON_IsArray(tiles) || cJSON_GetArraySize(tiles) > static_cast<int>(max_tiles)) {
-            error = "tiles must be an array of at most 48 items"; return false;
-        }
-        const auto previous = std::move(config.tiles);
-        config.tiles.clear();
-        for (const auto* item = tiles->child; item; item = item->next) {
-            if (!strict_object(item, {"id", "title", "uri", "media_type", "image", "custom_title"}, error)) return false;
-            Tile tile;
-            if (!string_field(item, "id", tile.id, error) ||
-                !string_field(item, "title", tile.title, error) ||
-                !string_field(item, "custom_title", tile.custom_title, error) ||
-                !string_field(item, "uri", tile.uri, error) ||
-                !string_field(item, "media_type", tile.media_type, error) ||
-                !string_field(item, "image", tile.image, error)) return false;
-            for (const auto& old : previous)
-                if (old.id == tile.id && old.uri == tile.uri && old.media_type == tile.media_type) {
-                    if (!cJSON_GetObjectItemCaseSensitive(item, "image"))
-                        tile.image = old.image;
-                    if (!cJSON_GetObjectItemCaseSensitive(item, "custom_title"))
-                        tile.custom_title = old.custom_title;
-                    break;
-                }
-            config.tiles.push_back(std::move(tile));
-        }
-    }
+    if (tiles && !parse_tiles(tiles, config.tiles, error)) return false;
     config.version = config_version;
     return validate_config(config, error);
 }
@@ -297,8 +313,103 @@ Json config_json(const Config& config, bool secrets) {
 
 namespace sonokids {
 
+namespace {
+using namespace parent_detail;
+
+bool default_backend_state(const Config& config) {
+    return config.backend == default_backend && config.sonos_host.empty() && config.profiles.empty();
+}
+
+// Rollback firmware only understands config4 in the Music Assistant layout, so
+// config4 always holds the Music Assistant profile plus the common settings.
+Config legacy_view(const Config& config) {
+    Config view = config;
+    const auto profile = profile_of(config, default_backend);
+    view.output_id = profile.output_id;
+    view.tiles = profile.tiles;
+    view.backend = default_backend;
+    view.profiles.clear();
+    view.sonos_host.clear();
+    return view;
+}
+
+Json backend_json(const Config& config) {
+    Json json(cJSON_CreateObject());
+    if (!json || !cJSON_AddNumberToObject(json.get(), "version", 1) ||
+        !cJSON_AddStringToObject(json.get(), "backend", config.backend.c_str()) ||
+        !cJSON_AddStringToObject(json.get(), "sonos_host", config.sonos_host.c_str())) return {};
+    auto* profiles = cJSON_AddObjectToObject(json.get(), "profiles");
+    if (!profiles) return {};
+    std::map<std::string, Profile> all = config.profiles;
+    all[config.backend] = {config.output_id, config.tiles};
+    for (const auto& entry : all) {
+        if (entry.first == default_backend) continue;
+        auto* profile = cJSON_AddObjectToObject(profiles, entry.first.c_str());
+        auto* tiles = profile ? cJSON_AddArrayToObject(profile, "tiles") : nullptr;
+        if (!tiles || !cJSON_AddStringToObject(profile, "output_id", entry.second.output_id.c_str())) return {};
+        for (const auto& tile : entry.second.tiles) {
+            auto item = tile_json(tile);
+            if (!item || !cJSON_AddStringToObject(item.get(), "image", tile.image.c_str()) ||
+                !cJSON_AddItemToArray(tiles, item.get())) return {};
+            item.release();
+        }
+    }
+    return json;
+}
+
+bool apply_backend_record(const cJSON* json, Config& config, std::string& error) {
+    if (!strict_object(json, {"version", "backend", "sonos_host", "profiles"}, error)) return false;
+    const auto* version = cJSON_GetObjectItemCaseSensitive(json, "version");
+    const auto* backend = cJSON_GetObjectItemCaseSensitive(json, "backend");
+    const auto* host = cJSON_GetObjectItemCaseSensitive(json, "sonos_host");
+    const auto* profiles = cJSON_GetObjectItemCaseSensitive(json, "profiles");
+    if (!cJSON_IsNumber(version) || version->valuedouble != 1 || !cJSON_IsString(backend) ||
+        !cJSON_IsString(host) || !cJSON_IsObject(profiles) || !valid_backend_id(backend->valuestring)) {
+        error = "Stored backend settings are invalid"; return false;
+    }
+    config.sonos_host = host->valuestring;
+    for (const auto* item = profiles->child; item; item = item->next) {
+        if (!item->string || !valid_backend_id(item->string) || item->string == std::string(default_backend) ||
+            !strict_object(item, {"output_id", "tiles"}, error)) {
+            error = "Stored backend profile is invalid"; return false;
+        }
+        Profile profile;
+        const auto* output = cJSON_GetObjectItemCaseSensitive(item, "output_id");
+        const auto* tiles = cJSON_GetObjectItemCaseSensitive(item, "tiles");
+        if (!cJSON_IsString(output) || !tiles || !parse_tiles(tiles, profile.tiles, error)) {
+            error = "Stored backend profile is invalid"; return false;
+        }
+        profile.output_id = output->valuestring;
+        config.profiles[item->string] = std::move(profile);
+    }
+    // config4 restored the Music Assistant profile as the active one.
+    const std::string active = backend->valuestring;
+    if (active != default_backend) {
+        auto target = config.profiles.find(active);
+        Profile selected = target == config.profiles.end() ? Profile{} : std::move(target->second);
+        if (target != config.profiles.end()) config.profiles.erase(target);
+        if (!config.output_id.empty() || !config.tiles.empty())
+            config.profiles[default_backend] = {std::move(config.output_id), std::move(config.tiles)};
+        config.output_id = std::move(selected.output_id);
+        config.tiles = std::move(selected.tiles);
+        config.backend = active;
+    }
+    for (auto it = config.profiles.begin(); it != config.profiles.end();)
+        it = it->second.output_id.empty() && it->second.tiles.empty() ? config.profiles.erase(it) : std::next(it);
+    return true;
+}
+
+bool encode(const Json& json, std::string& out, std::string& error) {
+    char* encoded = json ? cJSON_PrintUnformatted(json.get()) : nullptr;
+    if (!encoded) { error = "Insufficient memory to save settings"; return false; }
+    out.assign(encoded);
+    mbedtls_platform_zeroize(encoded, out.size());
+    cJSON_free(encoded);
+    return true;
+}
+} // namespace
+
 bool Settings::load(Config& config, std::string& error) {
-    using namespace parent_detail;
     std::vector<uint8_t> bytes;
     auto result = read_record("config4", bytes, error);
     // Keep prior records untouched so rollback firmware can still load its settings.
@@ -316,24 +427,48 @@ bool Settings::load(Config& config, std::string& error) {
     if (!cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(json.get(), "version"))) {
         error = "Persistent configuration has no version"; return false;
     }
+    if (cJSON_GetObjectItemCaseSensitive(json.get(), "backend") ||
+        cJSON_GetObjectItemCaseSensitive(json.get(), "sonos_host")) {
+        error = "Persistent configuration mixes backend settings into config4"; return false;
+    }
+    bytes.clear();
+    result = read_record("backend1", bytes, error);
+    if (result == ReadResult::error) return false; // Fail closed; never guess the active backend.
+    if (result == ReadResult::found) {
+        std::string record(bytes.begin(), bytes.end());
+        auto stored = parse_json(record, error);
+        if (!stored || !apply_backend_record(stored.get(), candidate, error) ||
+            !validate_config(candidate, error)) return false;
+    }
     config = std::move(candidate);
     error.clear();
     return true;
 }
 
 bool Settings::save(const Config& config, std::string& error) {
-    using namespace parent_detail;
     if (!validate_config(config, error)) return false;
-    auto json = config_json(config, true);
-    char* encoded = json ? cJSON_PrintUnformatted(json.get()) : nullptr;
-    if (!encoded) { error = "Insufficient memory to save settings"; return false; }
-    const size_t size = std::strlen(encoded);
+    std::string legacy, backends;
+    if (!encode(config_json(legacy_view(config), true), legacy, error)) return false;
+    const bool needs_backend = !default_backend_state(config);
+    if (needs_backend && !encode(backend_json(config), backends, error)) {
+        mbedtls_platform_zeroize(legacy.data(), legacy.size());
+        return false;
+    }
     // Match the request/parser bound so every saved configuration is loadable.
-    bool ok = size <= max_body;
-    if (ok) ok = write_record("config4", reinterpret_cast<const uint8_t*>(encoded), size, error);
-    else error = "Configuration is too large";
-    mbedtls_platform_zeroize(encoded, size);
-    cJSON_free(encoded);
+    bool ok = legacy.size() <= max_body && backends.size() <= max_body;
+    if (!ok) error = "Configuration is too large";
+    if (ok) ok = write_record("config4", reinterpret_cast<const uint8_t*>(legacy.data()), legacy.size(), error);
+    if (ok) {
+        std::vector<uint8_t> existing;
+        std::string ignored;
+        const auto present = read_record("backend1", existing, ignored);
+        if (needs_backend || present == ReadResult::found) {
+            if (!needs_backend && !encode(backend_json(config), backends, error)) ok = false;
+            else if (present != ReadResult::found || std::string(existing.begin(), existing.end()) != backends)
+                ok = write_record("backend1", reinterpret_cast<const uint8_t*>(backends.data()), backends.size(), error);
+        }
+    }
+    mbedtls_platform_zeroize(legacy.data(), legacy.size());
     return ok;
 }
 

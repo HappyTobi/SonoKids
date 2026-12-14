@@ -55,8 +55,13 @@ struct ArtResult {
 std::array<std::string, 4> cover_errors;
 std::vector<ArtResult> art_results;
 std::vector<Tile> art_requests;
-Config art_config;
+uint32_t art_context = 0;
+std::string art_backend;
 unsigned art_generation = 0;
+
+std::string service_name(const Status& status) {
+    return status.service.empty() ? "Music Assistant" : status.service;
+}
 
 bool submit(Kind kind, const std::string& id = "", unsigned value = 0,
             const std::string& expected_output = "") {
@@ -65,7 +70,7 @@ bool submit(Kind kind, const std::string& id = "", unsigned value = 0,
     const auto output = kind == Kind::volume ?
         (expected_output.empty() ? app->configuration().output_id : expected_output) : "";
     std::lock_guard<std::mutex> lock(state_mutex);
-    if (!status.connected) { action_error = "Music Assistant is offline"; return false; }
+    if (!status.connected) { action_error = service_name(status) + " is offline"; return false; }
     if (action_busy || status.mutation_pending) { action_error = "Please wait for the current action"; return false; }
     Action command{kind, {}, value, esp_timer_get_time(), {}};
     if (output.size() >= sizeof(command.output)) { action_error = "Output identifier is too long"; return false; }
@@ -120,7 +125,6 @@ void art_worker(void*) {
     int64_t retry_at = 0;
     std::vector<Tile> requests;
     std::vector<bool> complete;
-    Config config;
     while (true) {
         unsigned current;
         {
@@ -128,7 +132,6 @@ void art_worker(void*) {
             current = art_generation;
             if (seen != current) {
                 requests = art_requests;
-                config = art_config;
                 complete.assign(requests.size(), false);
                 retry_at = 0;
                 seen = current;
@@ -143,7 +146,7 @@ void art_worker(void*) {
                 }
                 std::vector<uint8_t> jpeg;
                 ArtResult result{current, i};
-                const bool ok = fetch_artwork(config, requests[i].image, jpeg, result.error) &&
+                const bool ok = app->artwork(requests[i], jpeg, result.error) &&
                     decode_artwork(jpeg, result.bytes, result.width, result.height, result.error);
                 if (!ok) {
                     diagnostics().record("Artwork", result.error);
@@ -329,7 +332,8 @@ void render_page() {
     render_selection();
     std::lock_guard<std::mutex> lock(state_mutex);
     art_requests = std::move(requests);
-    art_config = app->configuration();
+    art_context = app->status().context;
+    art_backend = app->configuration().backend;
     art_generation = generation;
     art_results.clear();
 }
@@ -341,7 +345,8 @@ void activate_selected() {
     else if (status.known_idle && selected_tile()) submit(Kind::play, selected_id);
     else {
         std::lock_guard<std::mutex> lock(state_mutex);
-        action_error = status.connected ? "Waiting for Music Assistant playback state" : "Music Assistant is offline";
+        action_error = status.connected ? "Waiting for " + service_name(status) + " playback state" :
+                                          service_name(status) + " is offline";
     }
 }
 }
@@ -481,11 +486,12 @@ void Ui::tick() {
     auto config = app->configuration();
     board::set_rotation(config.display_rotation);
     board::set_awake_brightness(config.display_brightness);
+    const auto status = app->status();
     bool artwork_connection_changed;
     {
         std::lock_guard<std::mutex> lock(state_mutex);
-        artwork_connection_changed = art_config.ma_url != config.ma_url ||
-            art_config.ma_token != config.ma_token || art_config.ma_ca != config.ma_ca;
+        // Backend switch or reconnect: covers and queued volume belong to the old context.
+        artwork_connection_changed = art_context != status.context || art_backend != config.backend;
     }
     std::string current;
     for (const auto& t : config.tiles) current += t.id + "\n" + t.uri + "\n" + t.display_title() + "\n" + t.image + "\n";
@@ -494,7 +500,6 @@ void Ui::tick() {
         tiles = config.tiles;
         render_page();
     }
-    const auto status = app->status();
     if (volume_pending && (!status.connected || !status.can_volume || status.mutation_pending ||
         config.output_id != pending_output || config.max_volume != pending_cap ||
         artwork_connection_changed)) {
@@ -521,7 +526,7 @@ void Ui::tick() {
         hidden(quieter_button, !volume_available);
         hidden(louder_button, !volume_available);
         hidden(volume_hint, volume_available);
-        lv_label_set_text(volume_hint, !status.connected ? "Music Assistant offline" :
+        lv_label_set_text(volume_hint, !status.connected ? (service_name(status) + " offline").c_str() :
             config.max_volume == 0 ? "Volume locked by parents" : "Volume unavailable for this output");
         if (volume_available) {
             if (!lv_obj_has_state(slider, LV_STATE_PRESSED) && !volume_pending &&

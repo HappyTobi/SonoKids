@@ -56,8 +56,7 @@ static void run(const char* name) {
     try { workers.at(name)(nullptr); }
     catch (const Yield&) {}
 }
-bool sonokids::fetch_artwork(const Config&, const std::string& image, std::vector<uint8_t>& bytes,
-                            std::string& error) {
+static bool fake_artwork(const std::string& image, std::vector<uint8_t>& bytes, std::string& error) {
     if (artwork_fails) { error = "Synthetic unavailable cover"; return false; }
     if (demo_artwork.empty()) bytes = jpeg;
     else bytes = demo_artwork.at(image);
@@ -118,6 +117,9 @@ struct FakeApp final : App {
         return true;
     }
     bool scan_wifi(std::vector<WifiNetwork>&, std::string&) override { assert(false); return false; }
+    bool artwork(const Tile& tile, std::vector<uint8_t>& bytes, std::string& error) override {
+        return fake_artwork(tile.image, bytes, error);
+    }
 };
 
 static std::array<uint16_t, 480 * 480> screen;

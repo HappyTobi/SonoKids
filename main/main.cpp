@@ -1,6 +1,6 @@
 #include "sonokids/board.hpp"
 #include "sonokids/diagnostics.hpp"
-#include "sonokids/ma_client.hpp"
+#include "sonokids/backend.hpp"
 #include "sonokids/network.hpp"
 #include "sonokids/parent.hpp"
 #include "sonokids/ui.hpp"
@@ -25,14 +25,14 @@ public:
               [this](const std::function<void()>& operation) {
                   std::unique_lock<std::recursive_mutex> lock(mutex_, std::try_to_lock);
                   if (!lock.owns_lock()) return false;
-                  const auto state = ma_.status();
+                  const auto state = active()->status();
                   if (!state.connected || !state.known_idle || state.mutation_pending) return false;
                   updating_ = true;
                   operation();
                   updating_ = false;
                   return true;
               },
-              [this]() { return ma_.status(); },
+              [this]() { return active()->status(); },
               [](bool active) { board::flash_mode(active); },
           }) {}
 
@@ -47,9 +47,14 @@ public:
         diagnostics().record("Device", "Sonokids started; log history resets on restart", false);
         error.clear();
         if (!network_.start(config_, error)) return false;
-        if (!config_.ma_url.empty() && !config_.ma_token.empty() &&
-            (!ma_.configure(config_) || !ma_.start())) {
-            error = "Music Assistant task startup failed"; return false;
+        {
+            const auto* info = backend_info(config_.backend);
+            auto created = info->create();
+            if (info->ready(config_) && (!created->configure(config_) || !created->start())) {
+                error = info->option.name + " task startup failed"; return false;
+            }
+            std::lock_guard<std::mutex> lock(backend_mutex_);
+            backend_ = std::move(created);
         }
         if (!parent_.start(*this, error)) return false;
         update_.configure(config_);
@@ -78,30 +83,39 @@ public:
         if (!lock.owns_lock() || updating_) { error = "Device busy; configuration was not saved"; return false; }
         if (!validate_config(candidate, error)) return false;
         Config next = candidate;
-        if (next.ma_url != config_.ma_url && (!next.output_id.empty() || !next.tiles.empty())) {
-            error = "Clear the output and tiles before changing the Music Assistant server";
-            return false;
-        }
-        if (next.output_id != config_.output_id && !next.output_id.empty()) {
+        const auto* info = find_backend(next.backend);
+        if (!info) { error = "Unknown music backend"; return false; }
+        for (const auto& profile : next.profiles)
+            if (!find_backend(profile.first) || profile.first == next.backend) {
+                error = "Unknown or duplicate backend profile"; return false;
+            }
+        for (const auto& entry : backend_registry())
+            if (!entry.validate_change(config_, next, error)) return false;
+        const bool switching = next.backend != config_.backend;
+        const auto prior = profile_of(config_, next.backend);
+        auto backend = active();
+        if (next.output_id != prior.output_id && !next.output_id.empty()) {
+            if (switching) { error = "Switch the backend before choosing its output"; return false; }
             std::vector<Player> outputs;
-            if (!ma_.players(outputs, error)) return false;
+            if (!backend->players(outputs, error)) return false;
             if (std::none_of(outputs.begin(), outputs.end(), [&](const Player& p) {
                     return p.id == next.output_id && p.available;
                 })) {
-                error = "Choose one available output returned by this Music Assistant server";
+                error = "Choose one available output returned by this " + info->option.name + " backend";
                 return false;
             }
         }
         for (auto& tile : next.tiles) {
-            const auto prior = std::find_if(config_.tiles.begin(), config_.tiles.end(), [&](const Tile& old) {
+            const auto previous = std::find_if(prior.tiles.begin(), prior.tiles.end(), [&](const Tile& old) {
                 return old.id == tile.id && old.uri == tile.uri && old.media_type == tile.media_type;
             });
-            if (prior == config_.tiles.end()) {
-                if (!ma_.validate_tile(tile, error)) return false;
+            if (previous == prior.tiles.end()) {
+                if (switching) { error = "Switch the backend before adding tiles"; return false; }
+                if (!backend->validate_tile(tile, error)) return false;
             } else {
                 // Parent ordering changes do not replace trusted canonical metadata.
                 const auto custom_title = tile.custom_title;
-                tile = *prior;
+                tile = *previous;
                 tile.custom_title = custom_title;
             }
         }
@@ -110,10 +124,23 @@ public:
         board::flash_mode(false);
         if (!saved) return false;
         diagnostics().configure(next);
-        const bool connection_ready = !next.ma_url.empty() && !next.ma_token.empty();
-        const bool ma_configured = ma_.configure(next);
-        if (connection_ready && (!ma_configured || !ma_.start())) {
-            error = "Configuration saved, but MA reconfiguration failed; restart the device";
+        const bool reconnect = switching || !info->same_connection(config_, next);
+        if (switching) {
+            auto created = info->create();
+            std::shared_ptr<Backend> previous;
+            {
+                std::lock_guard<std::mutex> lock(backend_mutex_);
+                previous = std::move(backend_);
+                backend_ = std::move(created);
+            }
+            previous->stop();
+            backend = active();
+        }
+        if (reconnect) ++context_;
+        const bool backend_configured = backend->configure(next);
+        if (info->ready(next) && (!backend_configured || !backend->start())) {
+            error = "Configuration saved, but " + info->option.name +
+                " reconfiguration failed; restart the device";
             {
                 std::lock_guard<std::mutex> snapshot(config_mutex_);
                 config_ = next;
@@ -131,32 +158,51 @@ public:
     }
 
     Status status() override {
-        auto state = ma_.status();
+        Config config = configuration();
+        auto state = active()->status();
         state.version = esp_app_get_description()->version;
         state.update = update_.status();
+        state.service = backend_info(config.backend)->option.name;
+        state.context = context_;
         return state;
     }
 
     bool players(std::vector<Player>& output, std::string& error) override {
-        return ma_.players(output, error);
+        return active()->players(output, error);
     }
     bool browse(const std::string& type, const std::string& search, unsigned offset, unsigned limit,
                 LibraryPage& page, std::string& error) override {
-        return ma_.browse(type, search, offset, limit, page, error);
+        return active()->browse(type, search, offset, limit, page, error);
     }
     bool test_connection(std::string& error) override {
-        return mutate([&] { return ma_.test_connection(error); }, error);
+        return mutate([&] { return active()->test_connection(error); }, error);
     }
     bool play_tile(const std::string& id, std::string& error) override {
-        return mutate([&] { return ma_.play_tile(id, error); }, error);
+        return mutate([&] { return active()->play_tile(id, error); }, error);
     }
-    bool pause(std::string& error) override { return mutate([&] { return ma_.pause(error); }, error); }
-    bool resume(std::string& error) override { return mutate([&] { return ma_.resume(error); }, error); }
+    bool pause(std::string& error) override { return mutate([&] { return active()->pause(error); }, error); }
+    bool resume(std::string& error) override { return mutate([&] { return active()->resume(error); }, error); }
     bool volume(unsigned value, std::string& error, const std::string& expected_output) override {
-        return mutate([&] { return ma_.volume(value, error, expected_output); }, error);
+        return mutate([&] { return active()->volume(value, error, expected_output); }, error);
     }
     bool child_volume(unsigned percent, std::string& error, const std::string& expected_output) override {
-        return mutate([&] { return ma_.child_volume(percent, error, expected_output); }, error);
+        return mutate([&] { return active()->child_volume(percent, error, expected_output); }, error);
+    }
+    bool artwork(const Tile& tile, std::vector<uint8_t>& bytes, std::string& error) override {
+        return active()->artwork(tile, bytes, error);
+    }
+    std::vector<BackendOption> backends() override {
+        std::vector<BackendOption> options;
+        for (const auto& info : backend_registry()) options.push_back(info.option);
+        return options;
+    }
+    bool discover(const std::string& id, std::vector<std::string>& hosts, std::string& error) override {
+        if (!find_backend(id)) { error = "Unknown music backend"; return false; }
+        return mutate([&] {
+            if (id == configuration().backend) return active()->discover(hosts, error);
+            // Discovery for a not-yet-selected backend uses a short-lived, unstarted instance.
+            return find_backend(id)->create()->discover(hosts, error);
+        }, error);
     }
     bool scan_wifi(std::vector<WifiNetwork>& networks, std::string& error) override {
         return mutate([&] { return network_.scan(networks, error); }, error);
@@ -180,6 +226,14 @@ public:
     bool storage_ok() const { return storage_ok_; }
 
 private:
+    static const BackendInfo* backend_info(const std::string& id) {
+        const auto* info = find_backend(id);
+        return info ? info : &backend_registry().front();
+    }
+    std::shared_ptr<Backend> active() {
+        std::lock_guard<std::mutex> lock(backend_mutex_);
+        return backend_;
+    }
     void refresh_hint() {
         std::string text = network_.setup_hint();
         {
@@ -215,7 +269,9 @@ private:
     std::atomic<int64_t> network_change_at_{0};
     Config config_;
     Settings settings_;
-    MaClient ma_;
+    std::mutex backend_mutex_;
+    std::shared_ptr<Backend> backend_;
+    std::atomic<uint32_t> context_{1};
     Network network_;
     ParentServer parent_;
     Update update_;

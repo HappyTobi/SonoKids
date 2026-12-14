@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <optional>
 
 extern const unsigned char index_start[] asm("_binary_index_html_start");
 extern const unsigned char index_end[] asm("_binary_index_html_end");
@@ -191,6 +192,63 @@ struct ParentServer::Impl {
     uint64_t artwork_window = 0;
     unsigned artwork_requests = 0;
 
+    static constexpr size_t max_artwork_bytes = 262144;
+
+    static const char* artwork_type(const std::vector<uint8_t>& image) {
+        if (image.size() >= 3 && image[0] == 0xff && image[1] == 0xd8 && image[2] == 0xff) return "image/jpeg";
+        static const uint8_t png[] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+        if (image.size() >= sizeof(png) && std::equal(png, png + sizeof(png), image.begin())) return "image/png";
+        return nullptr;
+    }
+
+    std::string service() {
+        const auto status = app->status();
+        return status.service.empty() ? "Music Assistant" : status.service;
+    }
+
+    std::optional<BackendSource> find_source(const std::string& type) {
+        const auto config = app->configuration();
+        const auto options = app->backends();
+        if (options.empty()) {
+            // Applications without a registry expose the historical Music Assistant sources.
+            if (!valid_library_type(type)) return std::nullopt;
+            return BackendSource{type, type, true};
+        }
+        for (const auto& option : options)
+            if (option.id == config.backend)
+                for (const auto& source : option.sources)
+                    if (source.id == type) return source;
+        return std::nullopt;
+    }
+
+    bool add_backend_fields(cJSON* json, const Config& config) {
+        if (!cJSON_AddStringToObject(json, "backend", config.backend.c_str()) ||
+            !cJSON_AddStringToObject(json, "sonos_host", config.sonos_host.c_str())) return false;
+        auto* list = cJSON_AddArrayToObject(json, "backends");
+        if (!list) return false;
+        for (const auto& option : app->backends()) {
+            auto* item = cJSON_CreateObject();
+            if (!item) return false;
+            cJSON_AddItemToArray(list, item);
+            auto* sources = cJSON_AddArrayToObject(item, "sources");
+            if (!sources || !cJSON_AddStringToObject(item, "id", option.id.c_str()) ||
+                !cJSON_AddStringToObject(item, "name", option.name.c_str()) ||
+                !cJSON_AddBoolToObject(item, "discovery", option.discovery)) return false;
+            for (const auto& source : option.sources) {
+                auto* entry = cJSON_CreateObject();
+                if (!entry) return false;
+                cJSON_AddItemToArray(sources, entry);
+                if (!cJSON_AddStringToObject(entry, "id", source.id.c_str()) ||
+                    !cJSON_AddStringToObject(entry, "label", source.label.c_str()) ||
+                    !cJSON_AddBoolToObject(entry, "searchable", source.searchable)) return false;
+            }
+            const auto profile = profile_of(config, option.id);
+            if (!cJSON_AddNumberToObject(item, "tiles", profile.tiles.size()) ||
+                !cJSON_AddBoolToObject(item, "has_output", !profile.output_id.empty())) return false;
+        }
+        return true;
+    }
+
     bool configure(const cJSON* object, std::string& error) {
         const Config previous = app->configuration();
         Config config = previous;
@@ -210,7 +268,13 @@ struct ParentServer::Impl {
     }
 
     esp_err_t get(httpd_req_t* request, const std::string& path) {
-        if (path == "/api/config") return send_json(request, "200 OK", config_json(app->configuration(), false));
+        if (path == "/api/config") {
+            const auto config = app->configuration();
+            auto json = config_json(config, false);
+            if (json && !add_backend_fields(json.get(), config))
+                return message(request, "503 Service Unavailable", "Insufficient memory");
+            return send_json(request, "200 OK", json);
+        }
         if (path == "/api/status") {
             const auto status = app->status();
             const auto config = app->configuration();
@@ -226,6 +290,7 @@ struct ParentServer::Impl {
                 cJSON_AddStringToObject(json.get(), "error", status.error.empty() ? "" : safe_error(status.error, config).c_str());
                 cJSON_AddStringToObject(json.get(), "update", status.update.empty() ? "" : safe_error(status.update, config).c_str());
                 cJSON_AddStringToObject(json.get(), "version", status.version.c_str());
+                cJSON_AddStringToObject(json.get(), "service", status.service.c_str());
             }
             return send_json(request, "200 OK", json);
         }
@@ -256,7 +321,7 @@ struct ParentServer::Impl {
                 return message(request, "502 Bad Gateway", safe_error(error, app->configuration()));
             Json json(cJSON_CreateObject());
             auto* array = json ? cJSON_AddArrayToObject(json.get(), "players") : nullptr;
-            if (players.size() > 128) return message(request, "502 Bad Gateway", "Music Assistant returned too many players");
+            if (players.size() > 128) return message(request, "502 Bad Gateway", service() + " returned too many players");
             for (const auto& player : players) {
                 auto* item = cJSON_CreateObject();
                 if (!array || !item) { cJSON_Delete(item); return message(request, "503 Service Unavailable", "Insufficient memory"); }
@@ -282,20 +347,21 @@ struct ParentServer::Impl {
             const Tile* selected = nullptr;
             for (const auto& tile : config.tiles) if (tile.id == id) { selected = &tile; break; }
             if (!selected) for (const auto& tile : browse_tiles) if (tile.id == id) { selected = &tile; break; }
-            // Same-origin URLs only, with no arbitrary proxy target accepted.
-            if (!selected || !valid_artwork_path(selected->image) ||
-                !valid_text(selected->image, 2048, false))
+            // No caller-provided URL/path is accepted; the backend validates the stored image reference.
+            if (!selected || selected->image.empty() || !valid_text(selected->image, 2048, false))
                 return message(request, "404 Not Found", "Artwork unavailable");
             const auto now = clock_ms();
             if (now - artwork_window >= 60000) { artwork_window = now; artwork_requests = 0; }
             if (++artwork_requests > 60) return message(request, "429 Too Many Requests", "Artwork rate limit");
-            std::vector<uint8_t> jpeg;
+            std::vector<uint8_t> image;
             std::string error;
-            if (!fetch_artwork(config, selected->image, jpeg, error) ||
-                jpeg.size() > 65536 || jpeg.size() < 3 || jpeg[0] != 0xff || jpeg[1] != 0xd8 || jpeg[2] != 0xff)
+            const Tile tile = *selected;
+            if (!app->artwork(tile, image, error) || image.size() > max_artwork_bytes)
                 return message(request, "502 Bad Gateway", "Artwork unavailable or not a bounded JPEG");
-            httpd_resp_set_type(request, "image/jpeg");
-            return httpd_resp_send(request, reinterpret_cast<const char*>(jpeg.data()), jpeg.size());
+            const char* type = artwork_type(image);
+            if (!type) return message(request, "502 Bad Gateway", "Artwork unavailable or not a bounded JPEG");
+            httpd_resp_set_type(request, type);
+            return httpd_resp_send(request, reinterpret_cast<const char*>(image.data()), image.size());
         }
         return message(request, "404 Not Found", "Unknown parent endpoint");
     }
@@ -334,25 +400,46 @@ struct ParentServer::Impl {
             const char* type = json_string(json.get(), "type");
             const char* search = json_string(json.get(), "search");
             unsigned offset = 0, limit = 12;
-            if (!type || !valid_library_type(type) || !search || !valid_text(search, 160) ||
+            const auto source = find_source(type ? type : "");
+            if (!type || !source || !search || !valid_text(search, 160) ||
                 !unsigned_field(json.get(), "offset", 100000, offset, false, error) ||
                 !unsigned_field(json.get(), "limit", 24, limit, false, error) || limit == 0)
                 return message(request, "400 Bad Request", "Invalid browse type, search or pagination");
+            if (*search && !source->searchable)
+                return message(request, "400 Bad Request", "This source cannot be searched; clear the search text");
             LibraryPage page;
             if (!app->browse(type, search, offset, limit, page, error))
                 return message(request, "502 Bad Gateway", safe_error(error, app->configuration()));
             if (page.items.size() > limit)
-                return message(request, "502 Bad Gateway", "Music Assistant returned an oversized browse page");
+                return message(request, "502 Bad Gateway", service() + " returned an oversized browse page");
             browse_tiles = std::move(page.items);
             Json result(cJSON_CreateObject());
             auto* items = result ? cJSON_AddArrayToObject(result.get(), "items") : nullptr;
             for (const auto& tile : browse_tiles) {
                 auto item = tile_json(tile);
                 if (!items || !item) return message(request, "503 Service Unavailable", "Insufficient memory");
-                cJSON_AddBoolToObject(item.get(), "has_artwork", valid_artwork_path(tile.image));
+                cJSON_AddBoolToObject(item.get(), "has_artwork", !tile.image.empty());
                 cJSON_AddItemToArray(items, item.release());
             }
             if (result) cJSON_AddBoolToObject(result.get(), "has_more", page.has_more);
+            return send_json(request, "200 OK", result);
+        }
+        if (path == "/api/discover") {
+            if (!strict_object(json.get(), {"backend"}, error))
+                return message(request, "400 Bad Request", error);
+            const char* backend = json_string(json.get(), "backend");
+            if (!backend || !valid_backend_id(backend))
+                return message(request, "400 Bad Request", "Invalid music backend");
+            std::vector<std::string> hosts;
+            if (!app->discover(backend, hosts, error))
+                return message(request, "502 Bad Gateway", safe_error(error, app->configuration()));
+            Json result(cJSON_CreateObject());
+            auto* items = result ? cJSON_AddArrayToObject(result.get(), "hosts") : nullptr;
+            if (!items) return message(request, "503 Service Unavailable", "Insufficient memory");
+            for (const auto& host : hosts) {
+                if (!valid_speaker_host(host)) continue;
+                cJSON_AddItemToArray(items, cJSON_CreateString(host.c_str()));
+            }
             return send_json(request, "200 OK", result);
         }
         if (path == "/api/action") {

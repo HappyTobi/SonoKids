@@ -24,6 +24,10 @@ std::string mapped_ipv4_host(const std::array<uint8_t, 16>& address);
 bool valid_host(const std::string& host, const std::string& socket_address);
 bool valid_library_type(const std::string&);
 bool valid_text(const std::string&, size_t maximum, bool empty = true);
+bool valid_backend_id(const std::string&);
+bool valid_speaker_host(const std::string&);
+// Moves the active output/shelf into profiles and restores the target backend's profile.
+void switch_backend(Config&, const std::string& backend);
 
 struct Credential {
     uint32_t version = 1;
