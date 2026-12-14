@@ -1,6 +1,7 @@
 #include "adapters.hpp"
 #include "sonokids/sonos_content.hpp"
 #include "sonokids/sonos_control.hpp"
+#include "sonokids/sonos_discovery.hpp"
 #include "sonokids/sonos_http.hpp"
 #include "sonokids/volume.hpp"
 #include "esp_pthread.h"
@@ -16,6 +17,7 @@ using namespace std::chrono_literals;
 
 int64_t now_ms() { return esp_timer_get_time() / 1000; }
 constexpr size_t artwork_limit = 256 * 1024;
+constexpr unsigned discovery_ms = 2500;
 
 struct SourceSpec {
     const char* id;
@@ -46,6 +48,8 @@ public:
             if (!host_changed) return true; // Curation/output edits keep the live connection state.
             household_.clear();
             configured_ = false;
+            failures_ = 0;
+            last_discovery_ = 0;
         }
         if (config.sonos_host.empty()) return true;
         std::string error;
@@ -242,6 +246,14 @@ public:
         return true;
     }
 
+    bool discover(std::vector<std::string>& hosts, std::string& error) override {
+        hosts.clear();
+        std::vector<sonos::DiscoveredSpeaker> found;
+        if (!sonos::discover_speakers(discovery_ms, found, error)) return false;
+        for (const auto& speaker : found) hosts.push_back(speaker.host);
+        return true;
+    }
+
 private:
     static const SourceSpec* find_spec(const std::string& id) {
         for (const auto& spec : source_specs) if (id == spec.id) return &spec;
@@ -324,8 +336,15 @@ private:
                 }
                 if (io.owns_lock() && ready) {
                     std::string error;
-                    controller_.refresh(config.output_id, error);
+                    if (controller_.refresh(config.output_id, error)) {
+                        failures_ = 0;
+                        remember_household();
+                    } else {
+                        ++failures_;
+                    }
                     last_refresh_ = now_ms();
+                    io.unlock();
+                    if (failures_ >= 3) rediscover();
                 }
             }
             std::this_thread::sleep_for(200ms);
@@ -333,6 +352,38 @@ private:
     }
 
     int64_t poll_interval_ms() const { return 5000; }
+
+    // Called with io_ held after a successful poll so rediscovery can verify speakers later.
+    void remember_household() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!household_.empty()) return;
+        }
+        std::string household, error;
+        if (!controller_.household(household, error)) return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        household_ = household;
+    }
+
+    // The saved speaker stopped answering (e.g. new DHCP address): look for
+    // speakers of the same household and use them as in-memory fallbacks.
+    void rediscover() {
+        if (now_ms() - last_discovery_ < 60000 && last_discovery_ != 0) return;
+        last_discovery_ = now_ms();
+        std::string household;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            household = household_;
+        }
+        if (household.empty()) return; // Never adopt speakers without a verified household.
+        std::vector<sonos::DiscoveredSpeaker> found;
+        std::string error;
+        if (!sonos::discover_speakers(discovery_ms, found, error)) return;
+        std::vector<std::string> hosts;
+        for (const auto& speaker : found)
+            if (speaker.household == household) hosts.push_back(speaker.host);
+        if (!hosts.empty()) controller_.learn_hosts(hosts);
+    }
 
     sonos::HttpTransport transport_;
     sonos::Controller controller_;
@@ -342,7 +393,8 @@ private:
     std::string household_;
     bool configured_ = false;
     std::atomic<bool> stop_{false}, reachable_{false};
-    std::atomic<int64_t> last_refresh_{0}, last_child_volume_{0};
+    std::atomic<int64_t> last_refresh_{0}, last_child_volume_{0}, last_discovery_{0};
+    std::atomic<unsigned> failures_{0};
     std::thread worker_;
 };
 

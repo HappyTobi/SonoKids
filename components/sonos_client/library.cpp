@@ -224,6 +224,16 @@ bool Controller::browse(const MediaReference& ref, bool metadata, unsigned offse
     return false;
 }
 
+void Controller::learn_hosts(const std::vector<std::string>& hosts) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    for (const auto& host : hosts) {
+        std::string checked;
+        if (location_host("http://" + host + ":1400/", checked) && known_hosts_.size() < 8 &&
+            std::find(known_hosts_.begin(), known_hosts_.end(), checked) == known_hosts_.end())
+            known_hosts_.push_back(checked);
+    }
+}
+
 std::vector<std::string> Controller::hosts() const {
     std::lock_guard<std::mutex> lock(state_mutex_);
     std::vector<std::string> result;

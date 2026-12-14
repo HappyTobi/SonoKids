@@ -46,6 +46,7 @@ with tempfile.TemporaryDirectory(prefix="sonokids-native-") as directory:
                     str(ROOT / "components/sonos_client/content.cpp"),
                     str(ROOT / "components/sonos_client/control.cpp"),
                     str(ROOT / "components/sonos_client/library.cpp"),
+                    str(ROOT / "components/sonos_client/ssdp.cpp"),
                     str(ROOT / "tests/sonos_library.cpp"),
                     "-o", str(build / "library")], check=True)
     subprocess.run([str(build / "library")], check=True, timeout=30)
@@ -60,6 +61,7 @@ with tempfile.TemporaryDirectory(prefix="sonokids-native-") as directory:
                     str(ROOT / "components/sonos_client/content.cpp"),
                     str(ROOT / "components/sonos_client/control.cpp"),
                     str(ROOT / "components/sonos_client/library.cpp"),
+                    str(ROOT / "components/sonos_client/ssdp.cpp"),
                     str(ROOT / "components/backend/sonos_backend.cpp"),
                     str(ROOT / "tests/sonos_backend.cpp"),
                     "-o", str(build / "backend")], check=True)

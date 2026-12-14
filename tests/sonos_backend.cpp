@@ -1,10 +1,14 @@
 // Drives the production Sonos adapter through a fake speaker (no network).
 #include "adapters.hpp"
+#include "sonokids/sonos_discovery.hpp"
 #include "sonokids/sonos_http.hpp"
 #include "sonokids/sonos_xml.hpp"
 #include "esp_timer.h"
 #include <cassert>
+#include <atomic>
+#include <chrono>
 #include <functional>
+#include <thread>
 #include <iostream>
 #include <mutex>
 
@@ -13,7 +17,7 @@ using namespace sonokids::sonos;
 
 namespace {
 std::mutex speaker_mutex;
-int64_t clock_us = 10'000'000;
+std::atomic<int64_t> clock_us{10'000'000};
 std::vector<SoapRequest> calls;
 std::string transport_state = "STOPPED", media_uri, household_id = "Sonos_hh1";
 std::function<bool(const SoapRequest&, HttpReply&)> inject;
@@ -47,6 +51,14 @@ const std::string album_res = "x-rincon-cpcontainer:1004206calbum%3a1?sid=9&flag
 }
 
 int64_t esp_timer_get_time() { return clock_us; }
+
+std::atomic<int> discoveries{0};
+bool sonokids::sonos::discover_speakers(unsigned timeout_ms, std::vector<DiscoveredSpeaker>& speakers, std::string&) {
+    assert(timeout_ms == 2500);
+    ++discoveries;
+    speakers = {{"10.0.0.12", "Sonos_hh1"}, {"10.0.0.66", "Sonos_other"}, {"10.0.0.67", ""}};
+    return true;
+}
 
 std::vector<std::string> fetched;
 bool sonokids::sonos::fetch_image(const std::string& url, size_t limit, std::vector<uint8_t>& bytes, std::string&) {
@@ -196,6 +208,36 @@ int main() {
     assert(backend->configure(config));
     assert(!backend->play_tile(tile.id, error) && count("RemoveAllTracksFromQueue") == removes);
     inject = nullptr;
+
+    std::vector<std::string> hosts;
+    assert(backend->discover(hosts, error) && hosts.size() == 3 && discoveries == 1);
+
+    {
+        // The saved speaker moved: polling fails, rediscovery adopts only same-household speakers.
+        auto moved = info.create();
+        Config saved;
+        saved.backend = "sonos";
+        saved.sonos_host = "10.0.0.11";
+        saved.output_id = "group:RINCON_B,RINCON_C";
+        assert(moved->configure(saved));
+        LibraryPage first;
+        assert(moved->browse("favorites", "", 0, 12, first, error)); // Caches the household.
+        inject = [](const SoapRequest& request, HttpReply& reply) {
+            if (request.host != "10.0.0.11") return false;
+            reply.kind = HttpReply::Kind::not_sent;
+            return true;
+        };
+        assert(moved->start());
+        for (int i = 0; i < 40 && !moved->status().connected; ++i) {
+            clock_us += 6'000'000;
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+        assert(moved->status().connected && discoveries == 2);
+        moved->stop();
+        std::lock_guard<std::mutex> lock(speaker_mutex);
+        for (const auto& call : calls) assert(call.host != "10.0.0.66" && call.host != "10.0.0.67");
+        inject = nullptr;
+    }
 
     assert(backend->start());
     backend->stop();

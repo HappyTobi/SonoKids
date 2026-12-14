@@ -1,5 +1,6 @@
 #include "sonokids/sonos_content.hpp"
 #include "sonokids/sonos_control.hpp"
+#include "sonokids/sonos_discovery.hpp"
 #include "sonokids/sonos_xml.hpp"
 #include <cassert>
 #include <iostream>
@@ -121,6 +122,28 @@ int main() {
                                  "http://10.0.0.11:1400@evil:1400/a", "ftp://10.0.0.11:1400/a"})
         assert(!artwork_url(rejected, speakers, url, error) && url.empty());
     assert(!artwork_url("/getaa?x", {}, url, error));
+
+    DiscoveredSpeaker speaker;
+    const std::string reply = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age = 1800\r\nEXT:\r\n"
+        "location: http://10.0.0.12:1400/xml/device_description.xml\r\nSERVER: Linux UPnP/1.0 Sonos/80.1\r\n"
+        "ST: urn:schemas-upnp-org:device:ZonePlayer:1\r\nUSN: uuid:RINCON_B::urn:schemas-upnp-org:device:ZonePlayer:1\r\n"
+        "X-RINCON-HOUSEHOLD: Sonos_hh1\r\n\r\n";
+    assert(parse_ssdp_response(reply, speaker) && speaker.host == "10.0.0.12" && speaker.household == "Sonos_hh1");
+    std::string other = reply;
+    other.replace(other.find("ZonePlayer:1\r\nUSN"), 12, "MediaRenderer:1");
+    assert(!parse_ssdp_response(other, speaker) && speaker.host.empty());
+    assert(!parse_ssdp_response("NOTIFY * HTTP/1.1\r\n" + reply.substr(17), speaker));
+    other = reply;
+    other.replace(other.find(":1400/xml"), 5, ":8080");
+    assert(!parse_ssdp_response(other, speaker));
+    assert(!parse_ssdp_response(reply + std::string(2100, 'x'), speaker));
+    other = reply;
+    other.replace(other.find("Sonos_hh1"), 9, "<bad>");
+    assert(parse_ssdp_response(other, speaker) && speaker.household.empty());
+    assert(ssdp_search_request().find("ST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n") != std::string::npos);
+    std::vector<DiscoveredSpeaker> found;
+    for (int i = 0; i < 40; ++i) remember_speaker(found, {"10.0.1." + std::to_string(i % 20), ""});
+    assert(found.size() == max_discovered);
 
     Fake fake;
     Controller controller(fake, [] { return int64_t{1}; });

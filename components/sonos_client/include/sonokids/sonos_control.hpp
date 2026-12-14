@@ -133,6 +133,9 @@ public:
                 BrowseResult&, std::string& error);
     // Seed plus speakers learned from the last topology read.
     std::vector<std::string> hosts() const;
+    // Adds verified same-household speakers (e.g. after the seed changed address).
+    // Kept in memory only; the saved speaker address is never rewritten.
+    void learn_hosts(const std::vector<std::string>& hosts);
 
 private:
     enum class Step { ok, rejected, uncertain };
